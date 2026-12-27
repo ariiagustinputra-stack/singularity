@@ -21,29 +21,61 @@ Both workflows use `workflow_dispatch` only, minimal `contents: read` permission
 
 GitHub-hosted Windows runners consume GitHub Actions minutes at the Windows multiplier; **only run these manual workflows within your account's free quota** and do not enable paid overage spending.
 
+## Repository Layouts (Workspace vs. Standalone)
+
+Two repository layouts are supported without duplicating or altering the Rust source:
+
+1. **AI Studio Synced Workspace** (e.g., `https://github.com/ariiagustinputra-stack/singularity`)
+   - Root contains the AI Studio web download wrapper plus root-level `.github/workflows/bootstrap-lockfile.yml` and `.github/workflows/windows-build.yml` (configured with `defaults.run.working-directory: SINGULARITY`).
+   - Rust project root is **`SINGULARITY/`** (`SINGULARITY/Cargo.toml`, `SINGULARITY/rust-toolchain.toml`, `SINGULARITY/src/`, `SINGULARITY/tests/`, `SINGULARITY/scripts/`).
+   - Commit the generated `Cargo.lock` to **`SINGULARITY/Cargo.lock`**.
+   - Artifact upload paths resolve from repository root (`SINGULARITY/Cargo.lock`, `SINGULARITY/dist/...`, `SINGULARITY/logs/`).
+
+2. **Standalone Rust Repository** (`SINGULARITY-Source.zip` extracted directly to repository root)
+   - Contains `Cargo.toml`, `rust-toolchain.toml`, and standalone `.github/workflows/` directly at repository root (no web wrapper).
+   - Commit the generated `Cargo.lock` to **`Cargo.lock`** at repository root.
+
+> **Important:** Do **not** mix the two workflow variants—use the root workflows with `working-directory: SINGULARITY` for the synced AI Studio workspace, and use the standalone workflows inside `SINGULARITY-Source.zip` for an independent Rust repository.
+
 ## Reproducible Build Procedure (FIX-04)
 
 Because `cargo` is unavailable in the AI Studio Linux sandbox, **`Cargo.lock` is intentionally not included** and must never be fabricated manually.
 
-1. Sync/commit the contents of `SINGULARITY-Source.zip` to your `SINGULARITY` GitHub repository.
-2. Manually run **SINGULARITY Bootstrap Cargo.lock** (`.github/workflows/bootstrap-lockfile.yml`).
+### Option A — AI Studio Synced Workspace (`SINGULARITY/` subfolder)
+
+1. Sync the workspace (including root `.github/workflows/`) to GitHub.
+   - If the sync platform skips hidden directories like `.github/`, manually upload root `.github/workflows/bootstrap-lockfile.yml` and `.github/workflows/windows-build.yml` to your GitHub repository.
+2. Manually run **SINGULARITY Bootstrap Cargo.lock (AI Studio Workspace)** (`.github/workflows/bootstrap-lockfile.yml`).
 3. Download artifact `singularity-bootstrap-lockfile` (`Cargo.lock` and `Cargo.lock.sha256`).
 4. Verify the checksum locally (PowerShell):
    ```powershell
    Get-FileHash -Algorithm SHA256 Cargo.lock
    Get-Content Cargo.lock.sha256
    ```
-5. Commit `Cargo.lock` to the repository root.
-6. Manually run **SINGULARITY Windows x64 Verify & Release** (`.github/workflows/windows-build.yml`). It:
-   - Fails immediately if `Cargo.lock` is missing (no silent dependency resolution).
-   - Installs the pinned toolchain from `rust-toolchain.toml`.
-   - Runs strict gates (`fmt`, `clippy --locked`, `test --locked`, `build --release --locked`) with **AUD-07** mandatory per-target discovery and execution enforcement for both `slice1_acceptance` and `windows_native` (plus `--lib`), saving per-target discovery/execution logs into `logs\`. Fails on discovery failure, 0 discovered, execution failure, 0 executed/passed, any failure, or silent skips.
-   - Generates `BUILD-REPORT.txt` and actual CI `TEST-REPORT.txt` (**AUD-08** — generated dynamically from real CI outputs, never copied from repository `TEST-REPORT.md`) **before** creating `SINGULARITY-Windows-x64.zip`.
-   - Extracts the ZIP and verifies internal vs external `BUILD-REPORT.txt`, `TEST-REPORT.txt`, `TEST-OUTPUT.txt`, and `singularity.exe` are byte-identical (FIX-02).
-   - Computes and re-verifies `SHA256SUMS.txt` without self-referencing or post-hash mutations (FIX-01).
-   - Uploads `singularity.exe`, `SINGULARITY-Windows-x64.zip`, `SHA256SUMS.txt`, `BUILD-REPORT.txt`, `TEST-REPORT.txt`, and `TEST-OUTPUT.txt` on success, or diagnostic `logs/` only on failure.
+5. Commit `Cargo.lock` to **`SINGULARITY/Cargo.lock`**.
+6. Manually run **SINGULARITY Windows x64 Verify & Release (AI Studio Workspace)** (`.github/workflows/windows-build.yml`).
+
+### Option B — Standalone Repository (`SINGULARITY-Source.zip`)
+
+1. Extract `SINGULARITY-Source.zip` directly into the root of your standalone Rust repository (confirm `.github/workflows/` and `.gitignore` are included).
+2. Manually run **SINGULARITY Bootstrap Cargo.lock** (`.github/workflows/bootstrap-lockfile.yml`).
+3. Download `singularity-bootstrap-lockfile`, verify `Cargo.lock` against `Cargo.lock.sha256`, and commit `Cargo.lock` to repository root.
+4. Manually run **SINGULARITY Windows x64 Verify & Release** (`.github/workflows/windows-build.yml`).
+
+### Common CI Gates (Both Layouts)
+
+Each `windows-build.yml` variant:
+- Fails immediately if `Cargo.lock` is missing (no silent dependency resolution).
+- Installs the pinned toolchain from `rust-toolchain.toml` (`1.84.1` provisional).
+- Runs strict gates (`fmt`, `clippy --locked`, `test --locked`, `build --release --locked`) with **AUD-07** mandatory per-target discovery and execution enforcement for both `slice1_acceptance` and `windows_native` (plus `--lib`), saving per-target discovery/execution logs into `logs\`. Fails on discovery failure, 0 discovered, execution failure, 0 executed/passed, any failure, or silent skips.
+- Generates `BUILD-REPORT.txt` and actual CI `TEST-REPORT.txt` (**AUD-08** — generated dynamically from real CI outputs, never copied from repository `TEST-REPORT.md`) **before** creating `SINGULARITY-Windows-x64.zip`.
+- Extracts the ZIP and verifies internal vs external `BUILD-REPORT.txt`, `TEST-REPORT.txt`, `TEST-OUTPUT.txt`, and `singularity.exe` are byte-identical (FIX-02).
+- Computes and re-verifies `SHA256SUMS.txt` without self-referencing or post-hash mutations (FIX-01).
+- Uploads `singularity.exe`, `SINGULARITY-Windows-x64.zip`, `SHA256SUMS.txt`, `BUILD-REPORT.txt`, `TEST-REPORT.txt`, and `TEST-OUTPUT.txt` on success, or diagnostic `logs/` only on failure.
 
 ## Local Windows 11 x64 Commands
+
+Run inside the Rust project root (`SINGULARITY\` in the AI Studio workspace, or repo root in standalone mode):
 
 ```powershell
 cargo generate-lockfile

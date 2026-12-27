@@ -11,8 +11,8 @@ import {
 } from 'lucide-react';
 
 const SOURCE_SHA256 =
-  'f5ba47e5f1671bd59914a045b2683617ccfcdd05de864d9f2f07a565ae9724a8';
-const SOURCE_SIZE_BYTES = 121454;
+  '72598e77fbbe00b40e8b900ba2f922ccca334401075c389bbc0ff7519691250e';
+const SOURCE_SIZE_BYTES = 122514;
 const SOURCE_FILE_COUNT = 42;
 const ZIP_URL = './SINGULARITY-Source.zip';
 const SUMS_URL = './SHA256SUMS.txt';

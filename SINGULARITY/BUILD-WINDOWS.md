@@ -9,8 +9,10 @@
 
 ## Rust Toolchain Pinning (FIX-05)
 
-- **Minimum Supported Rust Version (MSRV):** `rust-version = "1.80"` in `Cargo.toml`.
-- **Pinned CI Build Toolchain:** `channel = "1.84.1"` in `rust-toolchain.toml` (**PROVISIONAL — verification pending** until first `cargo generate-lockfile` + `windows-build.yml` run confirms transitive crate compatibility).
+- **Minimum Supported Rust Version (MSRV):** `rust-version = "1.80"` in `Cargo.toml` (crate source uses `edition = "2021"`).
+- **Pinned CI Build Toolchain:** `channel = "1.99.0"` in `rust-toolchain.toml` (released 2026-10-01, **PROVISIONAL — verification pending** until live CI validates full `SINGULARITY/Cargo.lock` compatibility).
+  - *Why upgraded from `1.84.1`?* Native CI run #3 passed `cargo fmt` (`PASS`) and failed `cargo clippy --locked` because resolved dependency `clap_builder-4.6.10` requires `edition2024` (MSRV `1.85`). `1.99.0` was selected over bare `1.85.0` to accommodate late-2026 transitive MSRVs while preceding the Rust `1.100.0` never-type (`!`) fallback flip.
+  - *Note:* If `rustfmt 1.99.0` introduces new formatting diffs, run `.github/workflows/format-rust-patch.yml` (which reads `1.99.0` dynamically from `SINGULARITY/rust-toolchain.toml`).
 - Note: Pinning `rust-toolchain.toml` and `Cargo.lock` prevents version drift but does **not** guarantee bit-for-bit identical binaries across rebuilds.
 
 ## GitHub Actions Usage & Free-Quota Note
@@ -66,8 +68,8 @@ Because `cargo` is unavailable in the AI Studio Linux sandbox, **`Cargo.lock` is
 
 Each `windows-build.yml` variant:
 - Fails immediately if `Cargo.lock` is missing (no silent dependency resolution).
-- Installs the pinned toolchain from `rust-toolchain.toml` (`1.84.1` provisional).
-- Runs strict gates (`fmt`, `clippy --locked`, `test --locked`, `build --release --locked`) with **AUD-07** mandatory per-target discovery and execution enforcement for both `slice1_acceptance` and `windows_native` (plus `--lib`), saving per-target discovery/execution logs into `logs\`. Fails on discovery failure, 0 discovered, execution failure, 0 executed/passed, any failure, or silent skips.
+- Installs the pinned toolchain from `rust-toolchain.toml` (`1.99.0` provisional).
+- Runs strict gates (`fmt`, `clippy --locked`, `test --locked`, `build --release --locked`) with **AUD-07** mandatory per-target discovery and execution enforcement for both `slice1_acceptance` and `windows_native` (plus `--lib`), saving per-target discovery/execution logs into `logs\`. Enforces strict `discovered == executed + ignored` parity for every target and aggregate, and fails if any mandatory target test is ignored (ignored mandatory tests are never counted as `PASS`).
 - Generates `BUILD-REPORT.txt` and actual CI `TEST-REPORT.txt` (**AUD-08** — generated dynamically from real CI outputs, never copied from repository `TEST-REPORT.md`) **before** creating `SINGULARITY-Windows-x64.zip`.
 - Extracts the ZIP and verifies internal vs external `BUILD-REPORT.txt`, `TEST-REPORT.txt`, `TEST-OUTPUT.txt`, and `singularity.exe` are byte-identical (FIX-02).
 - Computes and re-verifies `SHA256SUMS.txt` without self-referencing or post-hash mutations (FIX-01).

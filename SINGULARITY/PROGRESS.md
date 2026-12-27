@@ -16,11 +16,14 @@
 - [x] **AUD-07**: Mandatory per-target discovery and execution gates for `slice1_acceptance` and `windows_native` enforced in `.github/workflows/windows-build.yml` (dead `$hasAcceptance`/`$hasWindows` removed, per-target logs saved, silent-skip guard active).
 - [x] **AUD-08**: `dist\TEST-REPORT.txt` generated dynamically from actual CI execution outputs before ZIP/FIX-02/FIX-01 hashing (never copied from pre-CI `TEST-REPORT.md`); `scripts/verify_workflow_order.py` expanded to 21/21 checks passing.
 - [x] Official `rustfmt 1.84.1` patch (`fmt-changes.patch`, 12 `.rs` files, `+497/-253`, SHA-256 `5e92e39d...`) applied cleanly with zero conflicts and verified reversible (`git apply --check --reverse`).
+- [x] Native CI run #3: Quality Gate 1 (`cargo fmt --all -- --check`) **PASS**; Quality Gate 2 (`cargo clippy --locked`) **FAIL** (`clap_builder-4.6.10` requires `edition2024`).
+- [x] Pinned `rust-toolchain.toml` upgraded from `1.84.1` to explicit stable **`1.99.0`** (provisional — Edition 2024 + late-2026 transitive MSRVs, pre-`1.100.0` never-type `!` fallback flip).
+- [x] Strict `discovered == executed + ignored` parity per target/aggregate and mandatory zero-ignore gate added to both root and standalone `windows-build.yml`; `scripts/verify_workflow_order.py` expanded to **24/24 PASS**.
 
 ## Pending (Requires External Environment)
 
 - [x] Genuine `Cargo.lock` generated via GitHub Actions (`bootstrap-lockfile.yml`) and committed to `SINGULARITY/Cargo.lock` on GitHub (not stored in AI Studio sandbox; must be preserved on sync).
-- [ ] Re-run `windows-build.yml` (`cargo fmt --check`, `cargo clippy --locked`, `cargo test --locked`, `cargo build --release --locked`) and confirm `1.84.1` crate compatibility (Clippy, compilation, and tests NOT yet verified).
+- [ ] Re-run `windows-build.yml` on Rust **`1.99.0`** (`cargo fmt --check`, `cargo clippy --locked`, `cargo test --locked`, `cargo build --release --locked`). If `rustfmt 1.99.0` reports new diffs, run `.github/workflows/format-rust-patch.yml` first. Clippy, compilation, and tests are NOT yet verified.
 - [ ] Execute native Windows 11 tests (`tests/windows/windows_native.rs`) and smoke-test `singularity.exe`.
 - [ ] Execute real Kilo Code integration (`KILO-001`..`KILO-010`) using `KILO-INTEGRATION.md` and `scripts/run-kilo-demo.ps1`.
 - [ ] Submit real CI logs & Kilo results to auditor before advancing status to `ACCEPTANCE PASSED`.

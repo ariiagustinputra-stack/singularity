@@ -9,15 +9,17 @@
 
 ## Next Actions for Project Owner
 
-1. Confirm root `.github/workflows/bootstrap-lockfile.yml` and `.github/workflows/windows-build.yml` appear on GitHub (if AI Studio sync omits hidden `.github/`, upload those two files manually via GitHub UI/git).
-2. Run **SINGULARITY Bootstrap Cargo.lock (AI Studio Workspace)** (`bootstrap-lockfile.yml`, `workflow_dispatch`) within your GitHub Actions free quota. Download `singularity-bootstrap-lockfile` (`Cargo.lock` and `Cargo.lock.sha256`), verify the SHA-256 locally, and commit `Cargo.lock` to **`SINGULARITY/Cargo.lock`**.
-3. Run **SINGULARITY Windows x64 Verify & Release (AI Studio Workspace)** (`windows-build.yml`, `workflow_dispatch`) within your free quota. Confirm strict `--locked` quality gates, `AUD-07` mandatory targets (`slice1_acceptance` & `windows_native`), `AUD-08` dynamic `TEST-REPORT.txt`, `FIX-02` internal/external compare, and `FIX-01` checksum verification pass before downloading artifacts (`singularity.exe`, `SINGULARITY-Windows-x64.zip`, `SHA256SUMS.txt`, `BUILD-REPORT.txt`, `TEST-REPORT.txt`, `TEST-OUTPUT.txt`).
-   - Note: `SINGULARITY/rust-toolchain.toml` pins `1.84.1` (provisional). If transitive crate resolution during `bootstrap-lockfile` requires a newer minor patch, bump the explicit pin only after documenting the compiler error.
-   - Note: For a standalone repo created from `SINGULARITY-Source.zip`, use the standalone workflows at root and commit `Cargo.lock` at repo root.
-4. Run real Windows 11 + Kilo Code integration (`KILO-001`..`KILO-010`) using `SINGULARITY/KILO-INTEGRATION.md` and `SINGULARITY/scripts/run-kilo-demo.ps1`.
-5. Submit actual `TEST-OUTPUT.txt`, `BUILD-REPORT.txt`, `TEST-REPORT.txt`, `SHA256SUMS.txt`, and Kilo evidence to ChatGPT (auditor). Do **not** start Slice 2 until approved.
+1. Sync updated `SINGULARITY/rust-toolchain.toml` (`1.99.0`), root `.github/workflows/windows-build.yml`, and docs to GitHub (**do NOT overwrite or regenerate `SINGULARITY/Cargo.lock`**).
+2. Re-run **SINGULARITY Windows x64 Verify & Release (AI Studio Workspace)** (`windows-build.yml`, `workflow_dispatch`) within your free quota.
+   - Native CI run #3 passed Quality Gate 1 (`cargo fmt`: `PASS`) and failed Quality Gate 2 (`cargo clippy --locked`: `clap_builder-4.6.10` requires `edition2024`, unsupported on `1.84.1`).
+   - `SINGULARITY/rust-toolchain.toml` is now pinned to **`1.99.0`** (provisional — supports Edition 2024, late-2026 transitive MSRVs, and precedes the `1.100.0` never-type `!` fallback flip).
+   - If `cargo fmt --check` under `1.99.0` reports new formatting diffs, run `.github/workflows/format-rust-patch.yml` (free 1x Ubuntu quota), apply the patch, commit, and re-run `windows-build.yml`.
+   - `windows-build.yml` now strictly enforces `discovered == executed + ignored` per target and aggregate, and fails if any mandatory target (`slice1_acceptance` or `windows_native`) has ignored tests.
+   - For a standalone repo created from `SINGULARITY-Source.zip`, use the standalone workflows at root and commit `Cargo.lock` at repo root.
+3. Run real Windows 11 + Kilo Code integration (`KILO-001`..`KILO-010`) using `SINGULARITY/KILO-INTEGRATION.md` and `SINGULARITY/scripts/run-kilo-demo.ps1`.
+4. Submit actual `TEST-OUTPUT.txt`, `BUILD-REPORT.txt`, `TEST-REPORT.txt`, `SHA256SUMS.txt`, and Kilo evidence to ChatGPT (auditor). Do **not** start Slice 2 until approved.
 
 ## Current Status
 
-**IMPLEMENTATION COMPLETE — NATIVE VERIFICATION PENDING**
-(Acceptance matrix: 101 total — 10 SQLite DDL `PASS`, 0 `FAIL`, 85 `BLOCKED`, 6 `NOT TESTED`.)
+**TOOLCHAIN COMPATIBILITY FIX — NATIVE CI VERIFICATION PENDING**
+(CI #3: `cargo fmt` `PASS`, `cargo clippy` `FAIL` on `1.84.1` / `edition2024`; tests & build NOT yet verified. Pre-CI matrix: 101 total — 10 SQLite DDL `PASS`, 0 `FAIL`, 85 `BLOCKED`, 6 `NOT TESTED`.)

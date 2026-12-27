@@ -190,12 +190,39 @@ jobs:
             Write-Error "Aggregate test gate failed: executed=$totalExecuted, passed=$totalPassed, failed=$totalFailed."
             exit 1
           }
-          if ($accStats.Executed -lt $accDiscovered -and $accStats.Ignored -eq 0) {
-            Write-Error "AUD-07 GATE FAILED: 'slice1_acceptance' silently skipped tests (discovered=$accDiscovered, executed=$($accStats.Executed), ignored=$($accStats.Ignored))."
+          # --- 3. Strict count parity & mandatory zero-ignore enforcement ---
+          if ($libDiscovered -ne ($libStats.Executed + $libStats.Ignored)) {
+            Write-Error "TEST PARITY FAILED: 'lib' discovered=$libDiscovered != executed($($libStats.Executed)) + ignored($($libStats.Ignored))."
             exit 1
           }
-          if ($winStats.Executed -lt $winDiscovered -and $winStats.Ignored -eq 0) {
-            Write-Error "AUD-07 GATE FAILED: 'windows_native' silently skipped tests (discovered=$winDiscovered, executed=$($winStats.Executed), ignored=$($winStats.Ignored))."
+          if ($libDiscovered -gt 0 -and -not $libStats.Found) {
+            Write-Error "TEST PARITY FAILED: 'lib' discovered $libDiscovered tests but no test summary line was emitted."
+            exit 1
+          }
+          if ($libStats.Ignored -gt 0) {
+            Write-Warning "Target 'lib' has $($libStats.Ignored) ignored test(s); ignored tests are NOT counted as PASS."
+          }
+
+          if ($accStats.Ignored -gt 0) {
+            Write-Error "MANDATORY IGNORE GATE FAILED: 'slice1_acceptance' has $($accStats.Ignored) ignored test(s). Ignored mandatory tests are NEVER counted as PASS and require an explicit documented reason before exemption."
+            exit 1
+          }
+          if ($accDiscovered -ne ($accStats.Executed + $accStats.Ignored)) {
+            Write-Error "TEST PARITY FAILED: 'slice1_acceptance' discovered=$accDiscovered != executed($($accStats.Executed)) + ignored($($accStats.Ignored))."
+            exit 1
+          }
+
+          if ($winStats.Ignored -gt 0) {
+            Write-Error "MANDATORY IGNORE GATE FAILED: 'windows_native' has $($winStats.Ignored) ignored test(s). Ignored mandatory tests are NEVER counted as PASS and require an explicit documented reason before exemption."
+            exit 1
+          }
+          if ($winDiscovered -ne ($winStats.Executed + $winStats.Ignored)) {
+            Write-Error "TEST PARITY FAILED: 'windows_native' discovered=$winDiscovered != executed($($winStats.Executed)) + ignored($($winStats.Ignored))."
+            exit 1
+          }
+
+          if ($totalDiscovered -ne ($totalExecuted + $totalIgnored)) {
+            Write-Error "TEST PARITY FAILED: aggregate discovered=$totalDiscovered != executed($totalExecuted) + ignored($totalIgnored)."
             exit 1
           }
 
@@ -222,7 +249,7 @@ jobs:
             "total_ignored=$totalIgnored"
           ) | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
-          Write-Host "ALL MANDATORY TARGETS PASSED: discovered=$totalDiscovered executed=$totalExecuted passed=$totalPassed failed=$totalFailed ignored=$totalIgnored"
+          Write-Host "ALL MANDATORY TARGETS & COUNT PARITY PASSED: discovered=$totalDiscovered executed=$totalExecuted passed=$totalPassed failed=$totalFailed ignored=$totalIgnored"
 
       - name: Quality Gate 4 — cargo build --release (--locked)
         run: |
@@ -309,6 +336,8 @@ jobs:
             "Passed Tests:     ${{ steps.tests.outputs.total_passed }}"
             "Failed Tests:     ${{ steps.tests.outputs.total_failed }}"
             "Ignored Tests:    ${{ steps.tests.outputs.total_ignored }}"
+            "Count Parity (discovered == executed + ignored): PASS (lib, slice1_acceptance, windows_native, aggregate)"
+            "Mandatory Ignored Policy: PASS (0 ignored in slice1_acceptance & windows_native; ignored tests are never counted as PASS)"
             ""
             "External Verification Status"
             "----------------------------"

@@ -10,14 +10,16 @@
 - `sha256sum`: **AVAILABLE**
 - Windows 11 host & Kilo Code runtime: **NOT AVAILABLE**
 
-## Rust Quality Gates
+## Native CI Run #3 Results (GitHub Actions `windows-latest`, Rust `1.84.1`)
 
 | Gate | Command | Result |
 |---|---|---|
-| Format | `cargo fmt --all -- --check` | `BLOCKED` (no Rust toolchain) |
-| Clippy | `cargo clippy --locked --all-targets --all-features -- -D warnings` | `BLOCKED` (no Rust toolchain / `Cargo.lock`) |
-| Tests | `cargo test --locked` | `BLOCKED` (no Rust toolchain / `Cargo.lock`) |
-| Release Build | `cargo build --release --locked` | `BLOCKED` (no Rust toolchain / `Cargo.lock`) |
+| Format | `cargo fmt --all -- --check` | **`PASS`** (after applying official `rustfmt 1.84.1` patch) |
+| Clippy | `cargo clippy --locked --all-targets --all-features -- -D warnings` | **`FAIL`** (`clap_builder-4.6.10/Cargo.toml`: `feature 'edition2024' is required` on Cargo `1.84.1`) |
+| Tests | `cargo test --locked` | `NOT RUN` (blocked by Gate 2 failure) |
+| Release Build | `cargo build --release --locked` | `NOT RUN` (blocked by Gate 2 failure) |
+
+> **Toolchain updated to `1.99.0` (provisional):** Re-run CI after syncing `rust-toolchain.toml` and `windows-build.yml` (do NOT overwrite `SINGULARITY/Cargo.lock`). Clippy, compilation, and tests remain **UNVERIFIED**.
 
 > **Important distinction:** Passing SQLite DDL checks below does **NOT** constitute passing Rust database integration tests (`cargo test --locked`).
 
@@ -49,7 +51,7 @@ SQLite engine: **3.40.1** | Migration: `migrations/0001_initial.sql` (13 stateme
 ## Executed Workflow Invariant Verification (`scripts/verify_workflow_order.py`)
 
 Command executed: `python3 SINGULARITY/scripts/verify_workflow_order.py`
-Result: **ALL CHECKS PASSED (21/21)** (`workflow_dispatch`, `contents: read`, 5/5 actions pinned to 40-hex commit SHAs, explicit `rust-toolchain.toml` channel `1.84.1` provisional, strict `--locked` gates, strict order `Finalize -> Status -> TEST-REPORT -> Zip -> Compare -> SHA256SUMS -> Upload`, zero post-checksum writes, zero circular ZIP self-reference, FIX-02 internal/external SHA-256 gate, **AUD-07** mandatory per-target discovery/execution with zero dead variables, **AUD-08** dynamic CI `TEST-REPORT.txt` generation with no copy from `TEST-REPORT.md` and all required fields).
+Result: **ALL CHECKS PASSED (24/24)** (`workflow_dispatch`, `contents: read`, 5/5 actions pinned to 40-hex commit SHAs, explicit `rust-toolchain.toml` channel **`1.99.0`** provisional >= `1.85.0` Edition 2024, strict `--locked` gates, strict order `Finalize -> Status -> TEST-REPORT -> Zip -> Compare -> SHA256SUMS -> Upload`, zero post-checksum writes, zero circular ZIP self-reference, FIX-02 internal/external SHA-256 gate, **AUD-07** mandatory per-target discovery/execution, **AUD-08** dynamic CI `TEST-REPORT.txt`, **AUD-10** strict `discovered == executed + ignored` parity & zero-ignore mandatory gate).
 
 > **Note:** This repository file (`TEST-REPORT.md`) is the **pre-CI historical baseline**. On GitHub Actions, `dist\TEST-REPORT.txt` is generated dynamically from actual CI test execution outputs (`AUD-08`).
 
@@ -68,4 +70,4 @@ Result: **ALL CHECKS PASSED (21/21)** (`workflow_dispatch`, `contents: read`, 5/
 
 ## Final Status
 
-**IMPLEMENTATION COMPLETE — NATIVE VERIFICATION PENDING**
+**TOOLCHAIN COMPATIBILITY FIX — NATIVE CI VERIFICATION PENDING**

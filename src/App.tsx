@@ -11,8 +11,8 @@ import {
 } from 'lucide-react';
 
 const SOURCE_SHA256 =
-  '7e50210a0e10a1564d478318d8e063f94964f094f82d69ec1cede304a3af615d';
-const SOURCE_SIZE_BYTES = 123510;
+  '26ebcb236b2fbfbf474c95c036b5f3e977f59545c0e94adbb6d7da68352eb73c';
+const SOURCE_SIZE_BYTES = 126565;
 const SOURCE_FILE_COUNT = 42;
 const ZIP_URL = './SINGULARITY-Source.zip';
 const SUMS_URL = './SHA256SUMS.txt';
@@ -24,9 +24,9 @@ const VERIFICATION_ROWS = [
     note: '15/15 PASS — DDL only; does NOT replace Rust integration tests',
   },
   {
-    item: 'GitHub Actions invariants (scripts/verify_workflow_order.py, FIX-01/02/04/05, AUD-07/08)',
+    item: 'GitHub Actions invariants (scripts/verify_workflow_order.py, FIX-01/02/04/05, AUD-07..10)',
     status: 'PASS',
-    note: '21/21 PASS — mandatory per-target discovery/execution, dynamic CI TEST-REPORT.txt, Rust 1.84.1 provisional pin, 40-hex SHAs',
+    note: '24/24 PASS — Rust 1.99.0 provisional pin (Edition 2024), strict discovered==executed+ignored parity, zero-ignore mandatory gate, 40-hex SHAs',
   },
   {
     item: 'Static Rust bracket check (18 .rs files) & rename cleanliness',

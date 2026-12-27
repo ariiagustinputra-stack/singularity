@@ -18,7 +18,7 @@ Core permanent principle:
 - **Token env var**: `SINGULARITY_TOKEN`
 - **Source archive**: `SINGULARITY-Source.zip`
 
-- **Rust MSRV**: `1.80` (`Cargo.toml`) | **Pinned CI build toolchain**: `1.84.1` (`rust-toolchain.toml`, provisional — verification pending)
+- **Rust MSRV**: `1.80` (`Cargo.toml`) | **Pinned CI build toolchain**: `1.99.0` (`rust-toolchain.toml`, provisional — verification pending)
 
 ## Quick Start (Windows 11 x64)
 

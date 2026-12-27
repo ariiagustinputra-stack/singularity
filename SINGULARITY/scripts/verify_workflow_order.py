@@ -163,6 +163,42 @@ def main() -> int:
         f"missing={missing_fields}",
     )
 
+    # 3b. Toolchain supports Edition 2024 (>= 1.85.0)
+    parts = tuple(int(x) for x in channel.split(".")) if re.match(r"^\d+\.\d+\.\d+$", channel) else (0, 0, 0)
+    ok &= check(
+        parts >= (1, 85, 0),
+        "WF-TOOLCHAIN-EDITION2024",
+        "Pinned Rust toolchain supports Edition 2024 (>= 1.85.0)",
+        f"channel={channel}",
+    )
+
+    # 9. Strict count parity (discovered == executed + ignored) & mandatory zero-ignore rule
+    parity_checks = [
+        "$libDiscovered -ne ($libStats.Executed + $libStats.Ignored)",
+        "$accDiscovered -ne ($accStats.Executed + $accStats.Ignored)",
+        "$winDiscovered -ne ($winStats.Executed + $winStats.Ignored)",
+        "$totalDiscovered -ne ($totalExecuted + $totalIgnored)",
+    ]
+    missing_parity = [p for p in parity_checks if p not in wb]
+    ok &= check(
+        not missing_parity,
+        "WF-TEST-PARITY",
+        "Strict discovered == executed + ignored enforced for lib, slice1_acceptance, windows_native, and aggregate",
+        f"missing={missing_parity}",
+    )
+
+    no_ignore_ok = (
+        "$accStats.Ignored -gt 0" in wb
+        and "$winStats.Ignored -gt 0" in wb
+        and "MANDATORY IGNORE GATE FAILED" in wb
+        and "Count Parity (discovered == executed + ignored): PASS" in wb
+    )
+    ok &= check(
+        no_ignore_ok,
+        "WF-MANDATORY-NOIGNORE",
+        "Mandatory targets fail if any test is ignored and TEST-REPORT.txt reports parity & zero-ignore status",
+    )
+
     print(f"\nSummary: {'ALL CHECKS PASSED' if ok else 'FAILED'}")
     return 0 if ok else 1
 

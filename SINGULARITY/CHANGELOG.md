@@ -1,5 +1,17 @@
 # CHANGELOG — SINGULARITY
 
+## [0.1.4-slice1-toolchain-1.99] — 2026-12-27
+
+### Fixed (Native CI Run #3 Toolchain Incompatibility & Deferred Test Parity Gate)
+- **Actual CI Run #3 result**: Quality Gate 1 (`cargo fmt --all -- --check`) **PASS**; Quality Gate 2 (`cargo clippy --locked`) **FAIL** (`failed to parse manifest clap_builder-4.6.10/Cargo.toml: feature 'edition2024' is required` under Rust `1.84.1`).
+- **Toolchain upgraded (`rust-toolchain.toml`)**: Changed provisional pin from `1.84.1` to explicit stable **`1.99.0`** (released `2026-10-01`, supports Edition 2024, satisfies `clap_builder 4.6.10` MSRV `1.85` and late-2026 transitive MSRVs like `tokio` w/ `parking_lot` `1.95`, and precedes Rust `1.100.0`'s never-type `!` fallback change). Remains provisional until confirmed by live CI against committed `SINGULARITY/Cargo.lock`. All root/standalone workflows and `format-rust-patch.yml` read `channel` dynamically from `rust-toolchain.toml`.
+- **Strict test-count parity & mandatory zero-ignore enforcement** (both root and standalone `windows-build.yml`):
+  - Enforces `discovered == executed + ignored` strictly for `lib`, `slice1_acceptance`, `windows_native`, and aggregate totals.
+  - Fails hard if any test in mandatory targets (`slice1_acceptance` or `windows_native`) is ignored (ignored mandatory tests are never counted as `PASS` and require an explicit documented reason for any future exemption).
+  - Updated dynamically generated `dist\TEST-REPORT.txt` to report `Count Parity` and `Mandatory Ignored Policy` explicitly.
+- Extended `scripts/verify_workflow_order.py` with `WF-TOOLCHAIN-EDITION2024`, `WF-TEST-PARITY`, and `WF-MANDATORY-NOIGNORE` (**24/24 PASS**).
+- Preserved genuine `SINGULARITY/Cargo.lock` on GitHub, Rust architecture, `Cargo.toml` MSRV (`1.80`), and all quality gates. Clippy, compilation, and tests are **NOT** yet verified.
+
 ## [0.1.3-slice1-rustfmt] — 2026-12-27
 
 ### Formatted (Official GitHub Actions rustfmt 1.84.1 Patch)

@@ -1,7 +1,9 @@
 # Pinned build toolchain for reproducible CI builds (PROVISIONAL — verification pending).
-# Minimum supported Rust version (MSRV) in Cargo.toml remains `rust-version = "1.80"`.
-# Rust 1.84.1 (2025-01-30) is explicitly pinned so builds do not drift with moving `stable`.
+# Crate MSRV in Cargo.toml remains `rust-version = "1.80"` (edition 2021).
+# Rust 1.84.1 failed Quality Gate 2 on `clap_builder-4.6.10` (`feature 'edition2024' is required`).
+# Rust 1.99.0 (2026-10-01) is pinned explicitly because it supports Edition 2024, satisfies
+# late-2026 transitive MSRVs, and precedes the Rust 1.100.0 never-type (`!`) fallback flip.
 [toolchain]
-channel = "1.84.1"
+channel = "1.99.0"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

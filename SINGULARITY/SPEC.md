@@ -6,7 +6,7 @@ Slice 1 implements a local, deterministic registry and resolver for pre-installe
 
 ## Locked Stack
 
-- Rust `edition = "2021"` | MSRV `rust-version = "1.80"` (`Cargo.toml`) | pinned CI build toolchain `1.84.1` (`rust-toolchain.toml`, provisional — verification pending)
+- Rust `edition = "2021"` | MSRV `rust-version = "1.80"` (`Cargo.toml`) | pinned CI build toolchain `1.99.0` (`rust-toolchain.toml`, provisional — verification pending)
 - `tokio`, `axum` 0.7, `rusqlite` 0.32 (`bundled` SQLite WAL), `serde`, `serde_json`, `sha2`, `uuid` v4, `getrandom`, `subtle`, `hex`, `clap` 4.5, `windows-sys` 0.59 (Windows only)
 - Zero cloud databases, zero external AI/LLM APIs, zero network runtime calls. (First-time Cargo dependency acquisition requires internet or a local crate cache; see `BUILD-WINDOWS.md`.)
 

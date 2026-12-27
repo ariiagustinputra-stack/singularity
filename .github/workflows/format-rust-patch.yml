@@ -68,10 +68,12 @@ jobs:
         id: fmt_before
         working-directory: SINGULARITY
         run: |
-          set -uo pipefail
-          cargo fmt --all -- --check > ../fmt-artifacts/fmt-check-before.txt 2>&1
-          before_rc=$?
-          echo "cargo fmt --all -- --check (BEFORE) exited with code: ${before_rc}"
+          set -euo pipefail
+          REPORT_DIR="../fmt-artifacts"
+          mkdir -p "${REPORT_DIR}"
+          before_rc=0
+          cargo fmt --all -- --check > "${REPORT_DIR}/fmt-check-before.txt" 2>&1 || before_rc=$?
+          echo "Pre-format exit code: ${before_rc}"
           echo "before_exit_code=${before_rc}" >> "${GITHUB_OUTPUT}"
 
       - name: Run cargo fmt --all and verify fmt check AFTER formatting

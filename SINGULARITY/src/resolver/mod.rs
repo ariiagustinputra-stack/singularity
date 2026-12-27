@@ -26,7 +26,9 @@ use crate::registry::{
     ManagementType,
 };
 use crate::resolver::canonical::{hash_request_payload, serialize_canonical};
-use crate::resolver::policy::{active_policy_hash, active_policy_hash_hex, Preference, POLICY_VERSION};
+use crate::resolver::policy::{
+    active_policy_hash, active_policy_hash_hex, Preference, POLICY_VERSION,
+};
 use crate::resolver::version::{ParsedVersion, VersionConstraint, VersionError};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -405,7 +407,10 @@ pub fn validate_resolution_request(
         return Err((
             400,
             "VERSION_UNSUPPORTED",
-            format!("unsupported protocol_version '{}'; expected '{PROTOCOL_VERSION}'", req.protocol_version),
+            format!(
+                "unsupported protocol_version '{}'; expected '{PROTOCOL_VERSION}'",
+                req.protocol_version
+            ),
         ));
     }
     if req.idempotency_key.trim().is_empty() || req.idempotency_key.len() > MAX_STRING_LEN {
@@ -752,8 +757,7 @@ pub async fn resolve_resource(
         });
     }
 
-    let canonical_payload =
-        serialize_canonical(&req).map_err(|e| DatabaseError(e.to_string()))?;
+    let canonical_payload = serialize_canonical(&req).map_err(|e| DatabaseError(e.to_string()))?;
     let payload_hash = hash_request_payload(&canonical_payload);
     let scope = resource_scope(&req.resource.resource_type, &req.resource.name);
 
@@ -929,11 +933,8 @@ pub async fn resolve_resource(
                         None
                     }
                     Err(VersionError::Unsupported(m)) => {
-                        rejected_decision = Some((
-                            Decision::UnsupportedConstraint,
-                            "UNSUPPORTED_CONSTRAINT",
-                            m,
-                        ));
+                        rejected_decision =
+                            Some((Decision::UnsupportedConstraint, "UNSUPPORTED_CONSTRAINT", m));
                         None
                     }
                     Err(VersionError::Conflict(m)) => {
@@ -974,10 +975,12 @@ pub async fn resolve_resource(
             let db_p = db_path.to_path_buf();
             let rt = req.resource.resource_type.clone();
             let rn = req.resource.name.clone();
-            tokio::task::spawn_blocking(move || -> Result<Vec<InstallationRecord>, DatabaseError> {
-                let reader = open_reader_connection(&db_p)?;
-                load_installations_for_resource(&reader, &rt, &rn)
-            })
+            tokio::task::spawn_blocking(
+                move || -> Result<Vec<InstallationRecord>, DatabaseError> {
+                    let reader = open_reader_connection(&db_p)?;
+                    load_installations_for_resource(&reader, &rt, &rn)
+                },
+            )
             .await
             .map_err(|e| DatabaseError(e.to_string()))??
         };
@@ -1093,36 +1096,37 @@ pub async fn resolve_resource(
             let path_owned = inst.canonical_path.clone();
             let expected_path_key = inst.path_key.clone();
             let baseline = inst.baseline_hash;
-            let (obs, observed_opt, path_reason, checked_at) = tokio::task::spawn_blocking(move || {
-                // Re-validate canonical path identity right before hashing so a post-registration
-                // symlink, junction, hardlink, or alias replacement cannot slip past File::open.
-                match crate::platform::canonicalize_installation_path(&path_owned) {
-                    Ok(canon) if canon.path_key == expected_path_key => {
-                        let (o, h) = verify_entrypoint_hash(&canon.os_path, &baseline);
-                        (o, h, None, now_unix_ms())
+            let (obs, observed_opt, path_reason, checked_at) =
+                tokio::task::spawn_blocking(move || {
+                    // Re-validate canonical path identity right before hashing so a post-registration
+                    // symlink, junction, hardlink, or alias replacement cannot slip past File::open.
+                    match crate::platform::canonicalize_installation_path(&path_owned) {
+                        Ok(canon) if canon.path_key == expected_path_key => {
+                            let (o, h) = verify_entrypoint_hash(&canon.os_path, &baseline);
+                            (o, h, None, now_unix_ms())
+                        }
+                        Ok(_) => (
+                            IntegrityObservation::Mismatch,
+                            None,
+                            Some("PATH_IDENTITY_CHANGED".to_string()),
+                            now_unix_ms(),
+                        ),
+                        Err(pe) if pe.code == "RESOURCE_UNAVAILABLE" => (
+                            IntegrityObservation::Missing,
+                            None,
+                            Some(pe.code.to_string()),
+                            now_unix_ms(),
+                        ),
+                        Err(pe) => (
+                            IntegrityObservation::Mismatch,
+                            None,
+                            Some(pe.code.to_string()),
+                            now_unix_ms(),
+                        ),
                     }
-                    Ok(_) => (
-                        IntegrityObservation::Mismatch,
-                        None,
-                        Some("PATH_IDENTITY_CHANGED".to_string()),
-                        now_unix_ms(),
-                    ),
-                    Err(pe) if pe.code == "RESOURCE_UNAVAILABLE" => (
-                        IntegrityObservation::Missing,
-                        None,
-                        Some(pe.code.to_string()),
-                        now_unix_ms(),
-                    ),
-                    Err(pe) => (
-                        IntegrityObservation::Mismatch,
-                        None,
-                        Some(pe.code.to_string()),
-                        now_unix_ms(),
-                    ),
-                }
-            })
-            .await
-            .map_err(|e| DatabaseError(e.to_string()))?;
+                })
+                .await
+                .map_err(|e| DatabaseError(e.to_string()))?;
 
             match obs {
                 IntegrityObservation::Match => {
@@ -1360,11 +1364,7 @@ pub async fn resolve_resource(
 /// 2. Higher compatible version over lower.
 /// 3. Management type preference (`managed_first` or `external_first`).
 /// Note: UUID is deliberately NOT used here so equal candidates trigger AMBIGUOUS_RESOURCE.
-fn compare_candidates(
-    a: &EligibleCandidate,
-    b: &EligibleCandidate,
-    pref: Preference,
-) -> Ordering {
+fn compare_candidates(a: &EligibleCandidate, b: &EligibleCandidate, pref: Preference) -> Ordering {
     // 1. Stable > prerelease.
     match (a.parsed_version.is_stable(), b.parsed_version.is_stable()) {
         (true, false) => return Ordering::Less,

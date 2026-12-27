@@ -15,7 +15,10 @@ fn win_mutex_blocks_second_instance() {
     let g1 = InstanceMutex::try_acquire(dir.path()).expect("first mutex");
     assert_eq!(g1.name(), expected_name);
     let g2 = InstanceMutex::try_acquire(dir.path());
-    assert!(g2.is_err(), "second instance must be rejected by Win32 mutex");
+    assert!(
+        g2.is_err(),
+        "second instance must be rejected by Win32 mutex"
+    );
     drop(g1);
 
     let _g3 = InstanceMutex::try_acquire(dir.path()).expect("re-acquire mutex");

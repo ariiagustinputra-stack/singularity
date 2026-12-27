@@ -126,10 +126,7 @@ impl ParsedVersion {
                             "empty segment in prerelease identifier".to_string(),
                         ));
                     }
-                    if !seg
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    {
+                    if !seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
                         return Err(VersionError::Invalid(format!(
                             "invalid character in prerelease identifier '{seg}'"
                         )));

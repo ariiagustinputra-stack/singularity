@@ -6,18 +6,14 @@ use std::path::{Path, PathBuf};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::audit::{append_audit_in_tx, verify_audit_chain, AuditVerificationReport};
-use crate::authentication::{
-    hash_token, owner_exists, AgentRole, AgentStatus, SecretToken,
-};
+use crate::authentication::{hash_token, owner_exists, AgentRole, AgentStatus, SecretToken};
 use crate::authorization::{Capability, PermissionEffect};
 use crate::config::{new_uuid_v4, now_unix_ms, validate_scope};
 use crate::registry::{
     authorize_installation_in_tx, register_installation_in_tx, revoke_installation_in_tx,
     RegisterInstallationInput, RegisterInstallationOutcome,
 };
-use crate::resolver::{
-    commit_resolution_in_tx, CommitResolutionInput, CommitResolutionOutcome,
-};
+use crate::resolver::{commit_resolution_in_tx, CommitResolutionInput, CommitResolutionOutcome};
 
 pub const MIGRATION_0001_VERSION: i64 = 1;
 pub const MIGRATION_0001_SQL: &str = include_str!("../../migrations/0001_initial.sql");
@@ -363,13 +359,7 @@ pub fn register_agent(
     tx.execute(
         "INSERT INTO agents (id, name, role, token_hash, status, created_at)
          VALUES (?1, ?2, ?3, ?4, 'ACTIVE', ?5)",
-        params![
-            agent_id,
-            trimmed,
-            role.as_str(),
-            token_hash.as_slice(),
-            now
-        ],
+        params![agent_id, trimmed, role.as_str(), token_hash.as_slice(), now],
     )
     .map_err(|e| DatabaseError(format!("failed to register agent: {e}")))?;
 
@@ -733,8 +723,11 @@ impl WriterHandle {
                             installation_id,
                             reply,
                         } => {
-                            let res =
-                                authorize_installation_in_tx(&mut conn, &actor_id, &installation_id);
+                            let res = authorize_installation_in_tx(
+                                &mut conn,
+                                &actor_id,
+                                &installation_id,
+                            );
                             let _ = reply.send(res);
                         }
                         WriteCommand::RevokeInstallation {

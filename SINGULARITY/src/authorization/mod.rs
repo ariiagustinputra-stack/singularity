@@ -138,7 +138,11 @@ pub fn is_permitted(
         match PermissionEffect::parse(&effect_str) {
             Some(PermissionEffect::Deny) => return Ok(false),
             Some(PermissionEffect::Allow) => allowed = true,
-            None => return Err(PermissionError("invalid stored permission effect".to_string())),
+            None => {
+                return Err(PermissionError(
+                    "invalid stored permission effect".to_string(),
+                ))
+            }
         }
     }
 

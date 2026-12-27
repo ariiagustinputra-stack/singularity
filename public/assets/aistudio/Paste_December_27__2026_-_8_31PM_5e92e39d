@@ -1,0 +1,1365 @@
+diff --git a/SINGULARITY/src/authentication/mod.rs b/SINGULARITY/src/authentication/mod.rs
+index f2b2713..3bb4517 100644
+--- a/SINGULARITY/src/authentication/mod.rs
++++ b/SINGULARITY/src/authentication/mod.rs
+@@ -25,10 +25,7 @@ impl SecretToken {
+         if trimmed.len() < 32 || trimmed.len() > 256 {
+             return Err(AuthError::InvalidToken);
+         }
+-        if !trimmed
+-            .bytes()
+-            .all(|b| b.is_ascii_graphic())
+-        {
++        if !trimmed.bytes().all(|b| b.is_ascii_graphic()) {
+             return Err(AuthError::InvalidToken);
+         }
+         Ok(Self(trimmed.to_string()))
+diff --git a/SINGULARITY/src/authorization/mod.rs b/SINGULARITY/src/authorization/mod.rs
+index 5b35f16..ba331cb 100644
+--- a/SINGULARITY/src/authorization/mod.rs
++++ b/SINGULARITY/src/authorization/mod.rs
+@@ -138,7 +138,11 @@ pub fn is_permitted(
+         match PermissionEffect::parse(&effect_str) {
+             Some(PermissionEffect::Deny) => return Ok(false),
+             Some(PermissionEffect::Allow) => allowed = true,
+-            None => return Err(PermissionError("invalid stored permission effect".to_string())),
++            None => {
++                return Err(PermissionError(
++                    "invalid stored permission effect".to_string(),
++                ))
++            }
+         }
+     }
+ 
+diff --git a/SINGULARITY/src/cli/mod.rs b/SINGULARITY/src/cli/mod.rs
+index 22991a9..61f6ee2 100644
+--- a/SINGULARITY/src/cli/mod.rs
++++ b/SINGULARITY/src/cli/mod.rs
+@@ -321,9 +321,8 @@ fn cmd_agent(config: &AppConfig, action: AgentCommand) -> Result<(), String> {
+     let (_mutex, mut conn, owner_id) = require_offline_owner_conn(config)?;
+     match action {
+         AgentCommand::Register { name } => {
+-            let (agent_id, token) =
+-                register_agent(&mut conn, &owner_id, &name, AgentRole::Agent)
+-                    .map_err(|e| e.to_string())?;
++            let (agent_id, token) = register_agent(&mut conn, &owner_id, &name, AgentRole::Agent)
++                .map_err(|e| e.to_string())?;
+             println!("agent_id: {agent_id}");
+             println!("name: {name}");
+             println!("IMPORTANT: Store this AGENT token securely. It will NEVER be shown again:");
+diff --git a/SINGULARITY/src/database/mod.rs b/SINGULARITY/src/database/mod.rs
+index 942aa76..482b922 100644
+--- a/SINGULARITY/src/database/mod.rs
++++ b/SINGULARITY/src/database/mod.rs
+@@ -6,18 +6,14 @@ use std::path::{Path, PathBuf};
+ use tokio::sync::{mpsc, oneshot};
+ 
+ use crate::audit::{append_audit_in_tx, verify_audit_chain, AuditVerificationReport};
+-use crate::authentication::{
+-    hash_token, owner_exists, AgentRole, AgentStatus, SecretToken,
+-};
++use crate::authentication::{hash_token, owner_exists, AgentRole, AgentStatus, SecretToken};
+ use crate::authorization::{Capability, PermissionEffect};
+ use crate::config::{new_uuid_v4, now_unix_ms, validate_scope};
+ use crate::registry::{
+     authorize_installation_in_tx, register_installation_in_tx, revoke_installation_in_tx,
+     RegisterInstallationInput, RegisterInstallationOutcome,
+ };
+-use crate::resolver::{
+-    commit_resolution_in_tx, CommitResolutionInput, CommitResolutionOutcome,
+-};
++use crate::resolver::{commit_resolution_in_tx, CommitResolutionInput, CommitResolutionOutcome};
+ 
+ pub const MIGRATION_0001_VERSION: i64 = 1;
+ pub const MIGRATION_0001_SQL: &str = include_str!("../../migrations/0001_initial.sql");
+@@ -363,13 +359,7 @@ pub fn register_agent(
+     tx.execute(
+         "INSERT INTO agents (id, name, role, token_hash, status, created_at)
+          VALUES (?1, ?2, ?3, ?4, 'ACTIVE', ?5)",
+-        params![
+-            agent_id,
+-            trimmed,
+-            role.as_str(),
+-            token_hash.as_slice(),
+-            now
+-        ],
++        params![agent_id, trimmed, role.as_str(), token_hash.as_slice(), now],
+     )
+     .map_err(|e| DatabaseError(format!("failed to register agent: {e}")))?;
+ 
+@@ -733,8 +723,11 @@ impl WriterHandle {
+                             installation_id,
+                             reply,
+                         } => {
+-                            let res =
+-                                authorize_installation_in_tx(&mut conn, &actor_id, &installation_id);
++                            let res = authorize_installation_in_tx(
++                                &mut conn,
++                                &actor_id,
++                                &installation_id,
++                            );
+                             let _ = reply.send(res);
+                         }
+                         WriteCommand::RevokeInstallation {
+diff --git a/SINGULARITY/src/gateway/mod.rs b/SINGULARITY/src/gateway/mod.rs
+index 5199aa3..90a014f 100644
+--- a/SINGULARITY/src/gateway/mod.rs
++++ b/SINGULARITY/src/gateway/mod.rs
+@@ -84,7 +84,11 @@ async fn enforce_loopback_host(
+ ) -> Response {
+     if let Some(host_val) = req.headers().get(axum::http::header::HOST) {
+         let Ok(host_str) = host_val.to_str() else {
+-            return json_error(StatusCode::BAD_REQUEST, "INVALID_REQUEST", "invalid Host header");
++            return json_error(
++                StatusCode::BAD_REQUEST,
++                "INVALID_REQUEST",
++                "invalid Host header",
++            );
+         };
+         let host_only = if host_str.starts_with('[') {
+             host_str
+@@ -163,11 +167,13 @@ async fn authenticate_request(
+     };
+ 
+     let db_path = state.db_path.clone();
+-    let res = tokio::task::spawn_blocking(move || -> Result<AuthenticatedAgent, crate::authentication::AuthError> {
+-        let reader = open_reader_connection(&db_path)
+-            .map_err(|e| crate::authentication::AuthError::Internal(e.to_string()))?;
+-        authenticate_token(&reader, &token)
+-    })
++    let res = tokio::task::spawn_blocking(
++        move || -> Result<AuthenticatedAgent, crate::authentication::AuthError> {
++            let reader = open_reader_connection(&db_path)
++                .map_err(|e| crate::authentication::AuthError::Internal(e.to_string()))?;
++            authenticate_token(&reader, &token)
++        },
++    )
+     .await;
+ 
+     match res {
+@@ -286,10 +292,12 @@ async fn get_request_handler(
+     };
+ 
+     let db_path = state.db_path.clone();
+-    let fetch_res = tokio::task::spawn_blocking(move || -> Result<Option<crate::resolver::StoredRequest>, DatabaseError> {
+-        let reader = open_reader_connection(&db_path)?;
+-        fetch_request_by_id(&reader, &valid_id)
+-    })
++    let fetch_res = tokio::task::spawn_blocking(
++        move || -> Result<Option<crate::resolver::StoredRequest>, DatabaseError> {
++            let reader = open_reader_connection(&db_path)?;
++            fetch_request_by_id(&reader, &valid_id)
++        },
++    )
+     .await;
+ 
+     let stored = match fetch_res {
+@@ -395,9 +403,11 @@ async fn list_resources_handler(State(state): State<AppState>, headers: HeaderMa
+     .await;
+ 
+     match res {
+-        Ok(Ok(Some(resources))) => {
+-            (StatusCode::OK, Json(serde_json::json!({ "resources": resources }))).into_response()
+-        }
++        Ok(Ok(Some(resources))) => (
++            StatusCode::OK,
++            Json(serde_json::json!({ "resources": resources })),
++        )
++            .into_response(),
+         Ok(Ok(None)) => json_error(
+             StatusCode::FORBIDDEN,
+             "PERMISSION_DENIED",
+@@ -511,10 +521,13 @@ async fn register_installation_handler(
+     // Perform path canonicalization + passive hashing on blocking thread pool (NO execution!).
+     let raw_path = req.path.clone();
+     let inspect_res = tokio::task::spawn_blocking(move || {
+-        let canon = canonicalize_installation_path(&raw_path)
+-            .map_err(|e| (e.code, e.message))?;
+-        let passive = inspect_entrypoint_passive(&canon.os_path)
+-            .map_err(|obs| ("RESOURCE_UNAVAILABLE", format!("file inspection failed: {}", obs.as_str())))?;
++        let canon = canonicalize_installation_path(&raw_path).map_err(|e| (e.code, e.message))?;
++        let passive = inspect_entrypoint_passive(&canon.os_path).map_err(|obs| {
++            (
++                "RESOURCE_UNAVAILABLE",
++                format!("file inspection failed: {}", obs.as_str()),
++            )
++        })?;
+         Ok::<_, (&'static str, String)>((canon, passive))
+     })
+     .await;
+diff --git a/SINGULARITY/src/integrity/mod.rs b/SINGULARITY/src/integrity/mod.rs
+index 29af184..6e17d94 100644
+--- a/SINGULARITY/src/integrity/mod.rs
++++ b/SINGULARITY/src/integrity/mod.rs
+@@ -177,10 +177,7 @@ fn parse_numeric_prefix(s: &str) -> Option<Vec<u64>> {
+         return None;
+     }
+     // Strip prerelease/build suffix only if separated cleanly after numeric core.
+-    let core = trimmed
+-        .split(['-', '+'])
+-        .next()
+-        .unwrap_or(trimmed);
++    let core = trimmed.split(['-', '+']).next().unwrap_or(trimmed);
+     let mut parts = Vec::new();
+     for seg in core.split('.') {
+         if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) {
+@@ -250,11 +247,7 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
+     };
+ 
+     if opt_header_size < 96 || opt_header_size > 4096 || num_sections == 0 || num_sections > 96 {
+-        return (
+-            arch,
+-            None,
+-            "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string(),
+-        );
++        return (arch, None, "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string());
+     }
+ 
+     let mut opt = vec![0u8; opt_header_size];
+@@ -269,17 +262,13 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
+     let magic = u16::from_le_bytes([opt[0], opt[1]]);
+     // DataDirectory[2] is IMAGE_DIRECTORY_ENTRY_RESOURCE.
+     let (data_dir_offset, num_rva_offset) = match magic {
+-        0x010b => (96usize, 92usize),  // PE32
++        0x010b => (96usize, 92usize),   // PE32
+         0x020b => (112usize, 108usize), // PE32+
+         _ => return (arch, None, "UNAVAILABLE_UNKNOWN_PE_MAGIC".to_string()),
+     };
+ 
+     if opt.len() < data_dir_offset + 24 || opt.len() < num_rva_offset + 4 {
+-        return (
+-            arch,
+-            None,
+-            "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string(),
+-        );
++        return (arch, None, "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string());
+     }
+     let num_rva = u32::from_le_bytes([
+         opt[num_rva_offset],
+@@ -288,11 +277,7 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
+         opt[num_rva_offset + 3],
+     ]);
+     if num_rva <= 2 || num_rva > 16 {
+-        return (
+-            arch,
+-            None,
+-            "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string(),
+-        );
++        return (arch, None, "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string());
+     }
+ 
+     let rsrc_entry_off = data_dir_offset + 2 * 8;
+@@ -309,11 +294,7 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
+         opt[rsrc_entry_off + 7],
+     ]);
+     if rsrc_rva == 0 || rsrc_size == 0 {
+-        return (
+-            arch,
+-            None,
+-            "UNAVAILABLE_NO_VERSION_RESOURCE".to_string(),
+-        );
++        return (arch, None, "UNAVAILABLE_NO_VERSION_RESOURCE".to_string());
+     }
+ 
+     // Read section headers to map RVA -> file offset.
+@@ -344,19 +325,11 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
+ 
+     let read_len = (rsrc_size as usize).min(MAX_PE_RESOURCE_BYTES);
+     if file.seek(SeekFrom::Start(rsrc_file_off as u64)).is_err() {
+-        return (
+-            arch,
+-            None,
+-            "UNAVAILABLE_RESOURCE_SEEK_ERROR".to_string(),
+-        );
++        return (arch, None, "UNAVAILABLE_RESOURCE_SEEK_ERROR".to_string());
+     }
+     let mut rsrc_bytes = vec![0u8; read_len];
+     if file.read_exact(&mut rsrc_bytes).is_err() {
+-        return (
+-            arch,
+-            None,
+-            "UNAVAILABLE_RESOURCE_READ_ERROR".to_string(),
+-        );
++        return (arch, None, "UNAVAILABLE_RESOURCE_READ_ERROR".to_string());
+     }
+ 
+     match extract_rt_version(&rsrc_bytes, rsrc_rva, &sections, &mut file) {
+@@ -387,7 +360,11 @@ fn read_u32(bytes: &[u8], off: usize) -> Option<u32> {
+     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+ }
+ 
+-fn find_dir_entry_offset(rsrc: &[u8], dir_off: usize, target_id: Option<u32>) -> Option<(u32, bool)> {
++fn find_dir_entry_offset(
++    rsrc: &[u8],
++    dir_off: usize,
++    target_id: Option<u32>,
++) -> Option<(u32, bool)> {
+     let named = read_u16(rsrc, dir_off + 12)? as usize;
+     let id_count = read_u16(rsrc, dir_off + 14)? as usize;
+     let total = named.saturating_add(id_count);
+diff --git a/SINGULARITY/src/platform/mod.rs b/SINGULARITY/src/platform/mod.rs
+index 90b2711..a025703 100644
+--- a/SINGULARITY/src/platform/mod.rs
++++ b/SINGULARITY/src/platform/mod.rs
+@@ -62,10 +62,7 @@ fn normalize_root_for_mutex(root_dir: &Path) -> String {
+ /// Validates a path and resolves its canonical identity without executing it.
+ pub fn canonicalize_installation_path(raw_path: &str) -> Result<CanonicalPathInfo, PlatformError> {
+     if raw_path.trim().is_empty() {
+-        return Err(PlatformError::new(
+-            "INVALID_PATH",
+-            "path must not be empty",
+-        ));
++        return Err(PlatformError::new("INVALID_PATH", "path must not be empty"));
+     }
+     if raw_path.contains('\0') {
+         return Err(PlatformError::new(
+@@ -118,9 +115,7 @@ pub fn validate_windows_path_syntax(raw_path: &str) -> Result<(), PlatformError>
+         ));
+     }
+ 
+-    let after_prefix = raw_path
+-        .strip_prefix(r"\\?\")
+-        .unwrap_or(raw_path);
++    let after_prefix = raw_path.strip_prefix(r"\\?\").unwrap_or(raw_path);
+     let rest = &after_prefix[2..]; // Skip `X:`.
+ 
+     // Reject Alternate Data Streams (any colon after drive prefix).
+@@ -175,9 +170,28 @@ fn is_reserved_dos_name(segment: &str) -> bool {
+         .to_ascii_uppercase();
+     matches!(
+         base.as_str(),
+-        "CON" | "PRN" | "AUX" | "NUL"
+-            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+-            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
++        "CON"
++            | "PRN"
++            | "AUX"
++            | "NUL"
++            | "COM1"
++            | "COM2"
++            | "COM3"
++            | "COM4"
++            | "COM5"
++            | "COM6"
++            | "COM7"
++            | "COM8"
++            | "COM9"
++            | "LPT1"
++            | "LPT2"
++            | "LPT3"
++            | "LPT4"
++            | "LPT5"
++            | "LPT6"
++            | "LPT7"
++            | "LPT8"
++            | "LPT9"
+     )
+ }
+ 
+@@ -221,10 +235,7 @@ enum MutexInner {
+         name: String,
+     },
+     #[cfg(not(windows))]
+-    Unix {
+-        _file: std::fs::File,
+-        name: String,
+-    },
++    Unix { _file: std::fs::File, name: String },
+ }
+ 
+ impl InstanceMutex {
+@@ -275,11 +286,11 @@ mod windows_impl {
+         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, INVALID_HANDLE_VALUE,
+     };
+     use windows_sys::Win32::Storage::FileSystem::{
+-        CreateFileW, GetFileAttributesW, GetFileInformationByHandle, GetFileInformationByHandleEx,
+-        GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
+-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
+-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileCaseSensitiveInfo,
++        CreateFileW, FileCaseSensitiveInfo, GetFileAttributesW, GetFileInformationByHandle,
++        GetFileInformationByHandleEx, GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION,
++        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_CASE_SENSITIVE_INFO,
++        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
++        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+         INVALID_FILE_ATTRIBUTES, OPEN_EXISTING, VOLUME_NAME_DOS,
+     };
+     use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
+@@ -314,9 +325,7 @@ mod windows_impl {
+                     }
+                     let _ = ready_tx.send(Err(PlatformError::new(
+                         "INSTANCE_ALREADY_RUNNING",
+-                        format!(
+-                            "another SINGULARITY instance holds mutex '{thread_name}'"
+-                        ),
++                        format!("another SINGULARITY instance holds mutex '{thread_name}'"),
+                     )));
+                     return;
+                 }
+@@ -469,9 +478,8 @@ mod windows_impl {
+     ) -> Result<(String, BY_HANDLE_FILE_INFORMATION, Option<bool>), PlatformError> {
+         let mut buf = vec![0u16; 1024];
+         let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
+-        let mut len = unsafe {
+-            GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, flags)
+-        };
++        let mut len =
++            unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, flags) };
+         if len == 0 {
+             let code = unsafe { GetLastError() };
+             return Err(PlatformError::new(
+@@ -640,10 +648,7 @@ mod unix_impl {
+     ) -> Result<CanonicalPathInfo, PlatformError> {
+         let path = Path::new(raw_path);
+         if !path.is_absolute() {
+-            return Err(PlatformError::new(
+-                "INVALID_PATH",
+-                "path must be absolute",
+-            ));
++            return Err(PlatformError::new("INVALID_PATH", "path must be absolute"));
+         }
+         for comp in path.components() {
+             if matches!(comp, std::path::Component::ParentDir) {
+diff --git a/SINGULARITY/src/registry/mod.rs b/SINGULARITY/src/registry/mod.rs
+index 9e98faf..b118134 100644
+--- a/SINGULARITY/src/registry/mod.rs
++++ b/SINGULARITY/src/registry/mod.rs
+@@ -4,9 +4,13 @@ use serde::{Deserialize, Serialize};
+ use crate::audit::append_audit_in_tx;
+ use crate::authentication::AuthenticatedAgent;
+ use crate::authorization::{is_permitted, resource_scope, Capability};
+-use crate::config::{new_uuid_v4, now_unix_ms, validate_resource_name, validate_resource_type, validate_uuid_v4};
++use crate::config::{
++    new_uuid_v4, now_unix_ms, validate_resource_name, validate_resource_type, validate_uuid_v4,
++};
+ use crate::database::DatabaseError;
+-use crate::integrity::{compare_claimed_and_metadata, Architecture, MetadataComparison, HASH_SCOPE_ENTRYPOINT_ONLY};
++use crate::integrity::{
++    compare_claimed_and_metadata, Architecture, MetadataComparison, HASH_SCOPE_ENTRYPOINT_ONLY,
++};
+ 
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "UPPERCASE")]
+@@ -551,7 +555,10 @@ pub fn load_installations_for_resource(
+         .map_err(|e| DatabaseError(e.to_string()))?;
+ 
+     let rows = stmt
+-        .query_map(params![resource_type, resource_name], decode_installation_row)
++        .query_map(
++            params![resource_type, resource_name],
++            decode_installation_row,
++        )
+         .map_err(|e| DatabaseError(e.to_string()))?;
+ 
+     let mut out = Vec::new();
+@@ -641,19 +648,23 @@ pub fn list_visible_resources(
+             }
+ 
+             let hash_vec: Vec<u8> = row.get(9).map_err(|e| DatabaseError(e.to_string()))?;
+-            result.last_mut().unwrap().installations.push(VisibleInstallationView {
+-                installation_id: id,
+-                claimed_version: row.get(4).map_err(|e| DatabaseError(e.to_string()))?,
+-                architecture: row.get(5).map_err(|e| DatabaseError(e.to_string()))?,
+-                management_type: row.get(6).map_err(|e| DatabaseError(e.to_string()))?,
+-                lifecycle_status: lifecycle,
+-                authorization_status: auth,
+-                baseline_hash: hex::encode(hash_vec),
+-                hash_scope: row.get(10).map_err(|e| DatabaseError(e.to_string()))?,
+-                metadata_version: row.get(11).map_err(|e| DatabaseError(e.to_string()))?,
+-                registered_at: row.get(12).map_err(|e| DatabaseError(e.to_string()))?,
+-                superseded_by: row.get(13).map_err(|e| DatabaseError(e.to_string()))?,
+-            });
++            result
++                .last_mut()
++                .unwrap()
++                .installations
++                .push(VisibleInstallationView {
++                    installation_id: id,
++                    claimed_version: row.get(4).map_err(|e| DatabaseError(e.to_string()))?,
++                    architecture: row.get(5).map_err(|e| DatabaseError(e.to_string()))?,
++                    management_type: row.get(6).map_err(|e| DatabaseError(e.to_string()))?,
++                    lifecycle_status: lifecycle,
++                    authorization_status: auth,
++                    baseline_hash: hex::encode(hash_vec),
++                    hash_scope: row.get(10).map_err(|e| DatabaseError(e.to_string()))?,
++                    metadata_version: row.get(11).map_err(|e| DatabaseError(e.to_string()))?,
++                    registered_at: row.get(12).map_err(|e| DatabaseError(e.to_string()))?,
++                    superseded_by: row.get(13).map_err(|e| DatabaseError(e.to_string()))?,
++                });
+         }
+     }
+ 
+@@ -698,7 +709,8 @@ fn decode_installation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installa
+         metadata_version: row.get(11)?,
+         registered_by: row.get(12)?,
+         registered_at: row.get(13)?,
+-        lifecycle_status: LifecycleStatus::parse(&lifecycle_str).unwrap_or(LifecycleStatus::Retired),
++        lifecycle_status: LifecycleStatus::parse(&lifecycle_str)
++            .unwrap_or(LifecycleStatus::Retired),
+         lifecycle_changed_at: row.get(15)?,
+         authorization_status: AuthorizationStatus::parse(&auth_str)
+             .unwrap_or(AuthorizationStatus::Unauthorized),
+diff --git a/SINGULARITY/src/resolver/mod.rs b/SINGULARITY/src/resolver/mod.rs
+index a422271..9c80a11 100644
+--- a/SINGULARITY/src/resolver/mod.rs
++++ b/SINGULARITY/src/resolver/mod.rs
+@@ -26,7 +26,9 @@ use crate::registry::{
+     ManagementType,
+ };
+ use crate::resolver::canonical::{hash_request_payload, serialize_canonical};
+-use crate::resolver::policy::{active_policy_hash, active_policy_hash_hex, Preference, POLICY_VERSION};
++use crate::resolver::policy::{
++    active_policy_hash, active_policy_hash_hex, Preference, POLICY_VERSION,
++};
+ use crate::resolver::version::{ParsedVersion, VersionConstraint, VersionError};
+ 
+ #[derive(Debug, Clone, Deserialize, Serialize)]
+@@ -405,7 +407,10 @@ pub fn validate_resolution_request(
+         return Err((
+             400,
+             "VERSION_UNSUPPORTED",
+-            format!("unsupported protocol_version '{}'; expected '{PROTOCOL_VERSION}'", req.protocol_version),
++            format!(
++                "unsupported protocol_version '{}'; expected '{PROTOCOL_VERSION}'",
++                req.protocol_version
++            ),
+         ));
+     }
+     if req.idempotency_key.trim().is_empty() || req.idempotency_key.len() > MAX_STRING_LEN {
+@@ -752,8 +757,7 @@ pub async fn resolve_resource(
+         });
+     }
+ 
+-    let canonical_payload =
+-        serialize_canonical(&req).map_err(|e| DatabaseError(e.to_string()))?;
++    let canonical_payload = serialize_canonical(&req).map_err(|e| DatabaseError(e.to_string()))?;
+     let payload_hash = hash_request_payload(&canonical_payload);
+     let scope = resource_scope(&req.resource.resource_type, &req.resource.name);
+ 
+@@ -929,11 +933,8 @@ pub async fn resolve_resource(
+                         None
+                     }
+                     Err(VersionError::Unsupported(m)) => {
+-                        rejected_decision = Some((
+-                            Decision::UnsupportedConstraint,
+-                            "UNSUPPORTED_CONSTRAINT",
+-                            m,
+-                        ));
++                        rejected_decision =
++                            Some((Decision::UnsupportedConstraint, "UNSUPPORTED_CONSTRAINT", m));
+                         None
+                     }
+                     Err(VersionError::Conflict(m)) => {
+@@ -974,10 +975,12 @@ pub async fn resolve_resource(
+             let db_p = db_path.to_path_buf();
+             let rt = req.resource.resource_type.clone();
+             let rn = req.resource.name.clone();
+-            tokio::task::spawn_blocking(move || -> Result<Vec<InstallationRecord>, DatabaseError> {
+-                let reader = open_reader_connection(&db_p)?;
+-                load_installations_for_resource(&reader, &rt, &rn)
+-            })
++            tokio::task::spawn_blocking(
++                move || -> Result<Vec<InstallationRecord>, DatabaseError> {
++                    let reader = open_reader_connection(&db_p)?;
++                    load_installations_for_resource(&reader, &rt, &rn)
++                },
++            )
+             .await
+             .map_err(|e| DatabaseError(e.to_string()))??
+         };
+@@ -1093,36 +1096,37 @@ pub async fn resolve_resource(
+             let path_owned = inst.canonical_path.clone();
+             let expected_path_key = inst.path_key.clone();
+             let baseline = inst.baseline_hash;
+-            let (obs, observed_opt, path_reason, checked_at) = tokio::task::spawn_blocking(move || {
+-                // Re-validate canonical path identity right before hashing so a post-registration
+-                // symlink, junction, hardlink, or alias replacement cannot slip past File::open.
+-                match crate::platform::canonicalize_installation_path(&path_owned) {
+-                    Ok(canon) if canon.path_key == expected_path_key => {
+-                        let (o, h) = verify_entrypoint_hash(&canon.os_path, &baseline);
+-                        (o, h, None, now_unix_ms())
++            let (obs, observed_opt, path_reason, checked_at) =
++                tokio::task::spawn_blocking(move || {
++                    // Re-validate canonical path identity right before hashing so a post-registration
++                    // symlink, junction, hardlink, or alias replacement cannot slip past File::open.
++                    match crate::platform::canonicalize_installation_path(&path_owned) {
++                        Ok(canon) if canon.path_key == expected_path_key => {
++                            let (o, h) = verify_entrypoint_hash(&canon.os_path, &baseline);
++                            (o, h, None, now_unix_ms())
++                        }
++                        Ok(_) => (
++                            IntegrityObservation::Mismatch,
++                            None,
++                            Some("PATH_IDENTITY_CHANGED".to_string()),
++                            now_unix_ms(),
++                        ),
++                        Err(pe) if pe.code == "RESOURCE_UNAVAILABLE" => (
++                            IntegrityObservation::Missing,
++                            None,
++                            Some(pe.code.to_string()),
++                            now_unix_ms(),
++                        ),
++                        Err(pe) => (
++                            IntegrityObservation::Mismatch,
++                            None,
++                            Some(pe.code.to_string()),
++                            now_unix_ms(),
++                        ),
+                     }
+-                    Ok(_) => (
+-                        IntegrityObservation::Mismatch,
+-                        None,
+-                        Some("PATH_IDENTITY_CHANGED".to_string()),
+-                        now_unix_ms(),
+-                    ),
+-                    Err(pe) if pe.code == "RESOURCE_UNAVAILABLE" => (
+-                        IntegrityObservation::Missing,
+-                        None,
+-                        Some(pe.code.to_string()),
+-                        now_unix_ms(),
+-                    ),
+-                    Err(pe) => (
+-                        IntegrityObservation::Mismatch,
+-                        None,
+-                        Some(pe.code.to_string()),
+-                        now_unix_ms(),
+-                    ),
+-                }
+-            })
+-            .await
+-            .map_err(|e| DatabaseError(e.to_string()))?;
++                })
++                .await
++                .map_err(|e| DatabaseError(e.to_string()))?;
+ 
+             match obs {
+                 IntegrityObservation::Match => {
+@@ -1360,11 +1364,7 @@ pub async fn resolve_resource(
+ /// 2. Higher compatible version over lower.
+ /// 3. Management type preference (`managed_first` or `external_first`).
+ /// Note: UUID is deliberately NOT used here so equal candidates trigger AMBIGUOUS_RESOURCE.
+-fn compare_candidates(
+-    a: &EligibleCandidate,
+-    b: &EligibleCandidate,
+-    pref: Preference,
+-) -> Ordering {
++fn compare_candidates(a: &EligibleCandidate, b: &EligibleCandidate, pref: Preference) -> Ordering {
+     // 1. Stable > prerelease.
+     match (a.parsed_version.is_stable(), b.parsed_version.is_stable()) {
+         (true, false) => return Ordering::Less,
+diff --git a/SINGULARITY/src/resolver/version.rs b/SINGULARITY/src/resolver/version.rs
+index 99021d5..bb930f0 100644
+--- a/SINGULARITY/src/resolver/version.rs
++++ b/SINGULARITY/src/resolver/version.rs
+@@ -126,10 +126,7 @@ impl ParsedVersion {
+                             "empty segment in prerelease identifier".to_string(),
+                         ));
+                     }
+-                    if !seg
+-                        .bytes()
+-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+-                    {
++                    if !seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                         return Err(VersionError::Invalid(format!(
+                             "invalid character in prerelease identifier '{seg}'"
+                         )));
+diff --git a/SINGULARITY/tests/integration/slice1_acceptance.rs b/SINGULARITY/tests/integration/slice1_acceptance.rs
+index ba0497b..c97845e 100644
+--- a/SINGULARITY/tests/integration/slice1_acceptance.rs
++++ b/SINGULARITY/tests/integration/slice1_acceptance.rs
+@@ -1,3 +1,4 @@
++use rusqlite::{params, Connection};
+ use singularity::audit::{append_audit_in_tx, verify_audit_chain};
+ use singularity::authentication::{authenticate_token, AgentRole, SecretToken};
+ use singularity::authorization::{is_permitted, Capability, PermissionEffect};
+@@ -18,13 +19,14 @@ use singularity::registry::{
+     authorize_installation_in_tx, register_installation_in_tx, revoke_installation_in_tx,
+     ManagementType, RegisterInstallationInput,
+ };
+-use singularity::resolver::canonical::{hash_request_payload, parse_strict_json, to_canonical_json};
++use singularity::resolver::canonical::{
++    hash_request_payload, parse_strict_json, to_canonical_json,
++};
+ use singularity::resolver::version::{ParsedVersion, VersionConstraint, VersionError};
+ use singularity::resolver::{
+-    resolve_resource, Decision, InflightIdempotencyGuard, ResolutionConstraints,
+-    ResolutionRequest, ResolveApiResult, ResourceSelector,
++    resolve_resource, Decision, InflightIdempotencyGuard, ResolutionConstraints, ResolutionRequest,
++    ResolveApiResult, ResourceSelector,
+ };
+-use rusqlite::{params, Connection};
+ use std::collections::BTreeSet;
+ use std::path::Path;
+ use tempfile::TempDir;
+@@ -43,8 +45,7 @@ impl TestHarness {
+         let dir = TempDir::new().expect("tempdir");
+         let config = AppConfig::new(dir.path().to_path_buf(), 0).expect("config");
+         config.ensure_runtime_dirs().expect("runtime dirs");
+-        let (mut conn, _) =
+-            open_and_verify_database(&config.database_path()).expect("init db");
++        let (mut conn, _) = open_and_verify_database(&config.database_path()).expect("init db");
+         let (owner_id, owner_tok) = bootstrap_owner(&mut conn, "owner").expect("bootstrap");
+         let owner_token = owner_tok.expose_for_one_time_display().to_string();
+         Self {
+@@ -145,9 +146,8 @@ async fn http_call_with_host(
+         .await
+         .expect("connect");
+     let payload = body.unwrap_or("");
+-    let mut req = format!(
+-        "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n"
+-    );
++    let mut req =
++        format!("{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n");
+     if let Some(tok) = bearer {
+         req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
+     }
+@@ -190,7 +190,10 @@ fn db_001_to_db_005_schema_reader_and_migration() {
+ 
+     // DB-001: Exactly 7 application tables.
+     let actual = list_application_tables(&reader).expect("tables");
+-    let expected: BTreeSet<String> = EXPECTED_APP_TABLES.iter().map(|s| (*s).to_string()).collect();
++    let expected: BTreeSet<String> = EXPECTED_APP_TABLES
++        .iter()
++        .map(|s| (*s).to_string())
++        .collect();
+     assert_eq!(actual, expected);
+ 
+     // DB-002: Foreign keys enforced.
+@@ -230,7 +233,10 @@ fn aud_001_to_aud_007_append_only_and_hash_chain() {
+     assert!(rep.entries_checked >= 1);
+ 
+     // AUD-001: UPDATE blocked by trigger.
+-    let upd = conn.execute("UPDATE audit_log SET action = 'tampered' WHERE sequence = 1", []);
++    let upd = conn.execute(
++        "UPDATE audit_log SET action = 'tampered' WHERE sequence = 1",
++        [],
++    );
+     assert!(upd.is_err());
+ 
+     // AUD-002: DELETE blocked by trigger.
+@@ -238,9 +244,13 @@ fn aud_001_to_aud_007_append_only_and_hash_chain() {
+     assert!(del.is_err());
+ 
+     // AUD-004: Drop trigger externally to simulate tampering -> verify detects mismatch.
+-    conn.execute_batch("DROP TRIGGER audit_no_update;").expect("drop trigger");
+-    conn.execute("UPDATE audit_log SET action = 'tampered' WHERE sequence = 1", [])
+-        .expect("tamper");
++    conn.execute_batch("DROP TRIGGER audit_no_update;")
++        .expect("drop trigger");
++    conn.execute(
++        "UPDATE audit_log SET action = 'tampered' WHERE sequence = 1",
++        [],
++    )
++    .expect("tamper");
+     assert!(verify_audit_chain(&conn).is_err());
+ }
+ 
+@@ -287,18 +297,41 @@ fn auth_004_006_007_010_011_and_hardened_tokens() {
+     let reader = h.open_reader();
+     let agent = authenticate_token(&reader, &SecretToken::from_raw(old_tok.clone()).unwrap())
+         .expect("auth");
+-    assert!(!is_permitted(&reader, &agent, Capability::ResourceResolve, "runtime:python").unwrap());
++    assert!(!is_permitted(
++        &reader,
++        &agent,
++        Capability::ResourceResolve,
++        "runtime:python"
++    )
++    .unwrap());
+ 
+     // AUTH-007: DENY overrides ALLOW.
+-    h.grant(&agent_id, Capability::ResourceResolve, "*", PermissionEffect::Allow);
+-    assert!(is_permitted(&reader, &agent, Capability::ResourceResolve, "runtime:python").unwrap());
++    h.grant(
++        &agent_id,
++        Capability::ResourceResolve,
++        "*",
++        PermissionEffect::Allow,
++    );
++    assert!(is_permitted(
++        &reader,
++        &agent,
++        Capability::ResourceResolve,
++        "runtime:python"
++    )
++    .unwrap());
+     h.grant(
+         &agent_id,
+         Capability::ResourceResolve,
+         "runtime:python",
+         PermissionEffect::Deny,
+     );
+-    assert!(!is_permitted(&reader, &agent, Capability::ResourceResolve, "runtime:python").unwrap());
++    assert!(!is_permitted(
++        &reader,
++        &agent,
++        Capability::ResourceResolve,
++        "runtime:python"
++    )
++    .unwrap());
+ 
+     // AUTH-010: Raw token never stored in DB or audit.
+     let dumped: String = reader
+@@ -328,7 +361,13 @@ fn auth_004_006_007_010_011_and_hardened_tokens() {
+ fn reg_001_to_reg_012_lifecycle_and_supersession() {
+     let h = TestHarness::new();
+     let file = h.create_fake_tool("py/python.exe", b"binary-v1");
+-    let id1 = h.register_tool("runtime", "python", "3.12.4", &file, ManagementType::Managed);
++    let id1 = h.register_tool(
++        "runtime",
++        "python",
++        "3.12.4",
++        &file,
++        ManagementType::Managed,
++    );
+ 
+     let reader = h.open_reader();
+     let (lc, auth): (String, String) = reader
+@@ -342,14 +381,26 @@ fn reg_001_to_reg_012_lifecycle_and_supersession() {
+     assert_eq!(auth, "UNAUTHORIZED");
+ 
+     // REG-011: Identical re-registration returns same ID.
+-    let id1_dup = h.register_tool("runtime", "python", "3.12.4", &file, ManagementType::Managed);
++    let id1_dup = h.register_tool(
++        "runtime",
++        "python",
++        "3.12.4",
++        &file,
++        ManagementType::Managed,
++    );
+     assert_eq!(id1, id1_dup);
+ 
+     h.authorize(&id1);
+ 
+     // REG-008 & REG-009: Different baseline supersedes old record without inheriting authorization.
+     std::fs::write(&file, b"binary-v2").expect("overwrite");
+-    let id2 = h.register_tool("runtime", "python", "3.12.10", &file, ManagementType::Managed);
++    let id2 = h.register_tool(
++        "runtime",
++        "python",
++        "3.12.10",
++        &file,
++        ManagementType::Managed,
++    );
+     assert_ne!(id1, id2);
+ 
+     let (old_lc, old_sup, old_auth): (String, Option<String>, String) = reader
+@@ -459,7 +510,8 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
+     });
+ 
+     // DNS rebinding guard: reject non-loopback Host headers.
+-    let (st_host, _) = http_call_with_host(port, "evil.example:47891", "GET", "/health", None, None).await;
++    let (st_host, _) =
++        http_call_with_host(port, "evil.example:47891", "GET", "/health", None, None).await;
+     assert_eq!(st_host, 403);
+ 
+     // RUN-004: Health minimal response.
+@@ -484,7 +536,12 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
+     assert_eq!(st, 401);
+ 
+     let (agent_id, agent_tok) = h.make_agent("test-agent");
+-    h.grant(&agent_id, Capability::ResourceResolve, "runtime:python", PermissionEffect::Allow);
++    h.grant(
++        &agent_id,
++        Capability::ResourceResolve,
++        "runtime:python",
++        PermissionEffect::Allow,
++    );
+ 
+     let f1 = h.create_fake_tool("p1/python.exe", b"same-bytes");
+     let f2 = h.create_fake_tool("p2/python.exe", b"same-bytes");
+@@ -529,8 +586,20 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
+     });
+     let body_str = req_explicit.to_string();
+     let (r1, r2) = tokio::join!(
+-        http_call(port, "POST", "/api/v1/resolve", Some(&agent_tok), Some(&body_str)),
+-        http_call(port, "POST", "/api/v1/resolve", Some(&agent_tok), Some(&body_str)),
++        http_call(
++            port,
++            "POST",
++            "/api/v1/resolve",
++            Some(&agent_tok),
++            Some(&body_str)
++        ),
++        http_call(
++            port,
++            "POST",
++            "/api/v1/resolve",
++            Some(&agent_tok),
++            Some(&body_str)
++        ),
+     );
+     assert_eq!(r1.0, 200);
+     assert_eq!(r2.0, 200);
+@@ -602,9 +671,15 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
+     };
+     let agent = authenticate_token(&reader, &SecretToken::from_raw(agent_tok).unwrap()).unwrap();
+     let inflight = InflightIdempotencyGuard::default();
+-    let res = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_tamper)
+-        .await
+-        .expect("resolve");
++    let res = resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_tamper,
++    )
++    .await
++    .expect("resolve");
+     assert!(matches!(res, ResolveApiResult::Rejected { .. }));
+ 
+     // RUN-006: Single-instance lock prevents second instance.
+@@ -699,10 +774,21 @@ async fn auth_003_005_009_and_run_005_gateway_rbac_and_readiness() {
+ 
+     // AUTH-003 & RES-016: Granted agent gets 200 and only sees permitted resources.
+     let secret_tool = h.create_fake_tool("rb/secret.exe", b"secret-bytes");
+-    let secret_id = h.register_tool("tool", "secret", "1.0.0", &secret_tool, ManagementType::External);
++    let secret_id = h.register_tool(
++        "tool",
++        "secret",
++        "1.0.0",
++        &secret_tool,
++        ManagementType::External,
++    );
+     h.authorize(&inst_id);
+     h.authorize(&secret_id);
+-    h.grant(&agent_id, Capability::ResourceResolve, "tool:demo", PermissionEffect::Allow);
++    h.grant(
++        &agent_id,
++        Capability::ResourceResolve,
++        "tool:demo",
++        PermissionEffect::Allow,
++    );
+ 
+     let (st_ok, list_body) =
+         http_call(port, "GET", "/api/v1/resources", Some(&agent_tok), None).await;
+@@ -732,7 +818,13 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+     let f_b = h.create_fake_tool("lc/b/python.exe", b"v1-bytes-b");
+     let id_a = h.register_tool("runtime", "python", "3.12.5", &f_a, ManagementType::Managed);
+     // REG-006: Same claimed_version allowed on two distinct paths.
+-    let id_b = h.register_tool("runtime", "python", "3.12.5", &f_b, ManagementType::External);
++    let id_b = h.register_tool(
++        "runtime",
++        "python",
++        "3.12.5",
++        &f_b,
++        ManagementType::External,
++    );
+     assert_ne!(id_a, id_b);
+ 
+     let reader = h.open_reader();
+@@ -755,9 +847,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+         preferences: vec![],
+         reason: "should fail unauthorized".to_string(),
+     };
+-    let res_unauth = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_unauth)
+-        .await
+-        .expect("resolve");
++    let res_unauth = resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_unauth,
++    )
++    .await
++    .expect("resolve");
+     assert!(matches!(
+         res_unauth,
+         ResolveApiResult::Rejected { http_status: 404, ref body } if body.decision == "RESOURCE_UNAVAILABLE"
+@@ -781,9 +879,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+         preferences: vec!["managed_first".to_string()],
+         reason: "authorized resolve".to_string(),
+     };
+-    let first = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ok.clone())
+-        .await
+-        .expect("first resolve");
++    let first = resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_ok.clone(),
++    )
++    .await
++    .expect("first resolve");
+     let (req_id_1, checked_at_1) = match first {
+         ResolveApiResult::Resolved(r) => {
+             assert!(!r.replayed);
+@@ -796,9 +900,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+     };
+ 
+     // IDEM-001 & IDEM-004: Replay preserves request_id and checked_at.
+-    let second = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ok.clone())
+-        .await
+-        .expect("second resolve");
++    let second = resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_ok.clone(),
++    )
++    .await
++    .expect("second resolve");
+     match second {
+         ResolveApiResult::Resolved(r) => {
+             assert!(r.replayed);
+@@ -823,8 +933,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+     // DB-010: requests table rejects UPDATE and DELETE.
+     {
+         let w = h.open_writer();
+-        assert!(w.execute("UPDATE requests SET decision = 'DENIED' WHERE id = ?1", params![req_id_1]).is_err());
+-        assert!(w.execute("DELETE FROM requests WHERE id = ?1", params![req_id_1]).is_err());
++        assert!(w
++            .execute(
++                "UPDATE requests SET decision = 'DENIED' WHERE id = ?1",
++                params![req_id_1]
++            )
++            .is_err());
++        assert!(w
++            .execute("DELETE FROM requests WHERE id = ?1", params![req_id_1])
++            .is_err());
+     }
+ 
+     // IDEM-007: Replay after permission revocation hides path.
+@@ -839,16 +956,27 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+         )
+         .expect("revoke perm");
+     }
+-    let replay_no_perm = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ok.clone())
+-        .await
+-        .expect("replay no perm");
++    let replay_no_perm = resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_ok.clone(),
++    )
++    .await
++    .expect("replay no perm");
+     assert!(matches!(
+         replay_no_perm,
+         ResolveApiResult::ReplayDenied(ref d) if d.reason == "PERMISSION_DENIED" && d.replayed
+     ));
+ 
+     // Re-grant permission, then supersede id_a -> REG-010, REG-012, IDEM-008.
+-    h.grant(&agent_id, Capability::ResourceResolve, "runtime:python", PermissionEffect::Allow);
++    h.grant(
++        &agent_id,
++        Capability::ResourceResolve,
++        "runtime:python",
++        PermissionEffect::Allow,
++    );
+     let old_hash: Vec<u8> = reader
+         .query_row(
+             "SELECT baseline_hash FROM resource_installations WHERE id = ?1",
+@@ -878,9 +1006,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+     assert_eq!(old_hash, old_hash_after);
+ 
+     // IDEM-008: Replay after supersession denies path disclosure.
+-    let replay_sup = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ok)
+-        .await
+-        .expect("replay superseded");
++    let replay_sup = resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_ok,
++    )
++    .await
++    .expect("replay superseded");
+     assert!(matches!(
+         replay_sup,
+         ResolveApiResult::ReplayDenied(ref d) if d.reason == "INSTALLATION_SUPERSEDED" && d.replayed
+@@ -905,9 +1039,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+         preferences: vec![],
+         reason: "missing file".to_string(),
+     };
+-    let res_missing = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_missing)
+-        .await
+-        .expect("missing");
++    let res_missing = resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_missing,
++    )
++    .await
++    .expect("missing");
+     assert!(matches!(
+         res_missing,
+         ResolveApiResult::Rejected { http_status: 404, ref body } if body.decision == "RESOURCE_UNAVAILABLE"
+@@ -930,9 +1070,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+         preferences: vec![],
+         reason: "revoked check".to_string(),
+     };
+-    let res_rev = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_rev)
+-        .await
+-        .expect("revoked");
++    let res_rev = resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_rev,
++    )
++    .await
++    .expect("revoked");
+     assert!(matches!(
+         res_rev,
+         ResolveApiResult::Rejected { http_status: 404, ref body } if body.decision == "RESOURCE_UNAVAILABLE"
+@@ -940,7 +1086,9 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
+ 
+     // DB-006 & AUD-007: Permission & lifecycle actions present in audit log.
+     let audit_actions: String = reader
+-        .query_row("SELECT group_concat(action, ',') FROM audit_log", [], |r| r.get(0))
++        .query_row("SELECT group_concat(action, ',') FROM audit_log", [], |r| {
++            r.get(0)
++        })
+         .unwrap_or_default();
+     assert!(audit_actions.contains("permission.granted"));
+     assert!(audit_actions.contains("permission.revoked"));
+@@ -958,14 +1106,25 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
+     let (writer, writer_join) = h.spawn_writer();
+     let inflight = InflightIdempotencyGuard::default();
+     let (agent_id, agent_tok) = h.make_agent("ranker");
+-    h.grant(&agent_id, Capability::ResourceResolve, "tool:rank", PermissionEffect::Allow);
++    h.grant(
++        &agent_id,
++        Capability::ResourceResolve,
++        "tool:rank",
++        PermissionEffect::Allow,
++    );
+ 
+     let f_pre = h.create_fake_tool("rk/pre.exe", b"pre-bytes");
+     let f_ext = h.create_fake_tool("rk/ext.exe", b"ext-bytes");
+     let f_man = h.create_fake_tool("rk/man.exe", b"man-bytes");
+     let f_tie = h.create_fake_tool("rk/tie.exe", b"tie-diff-bytes");
+ 
+-    let id_pre = h.register_tool("tool", "rank", "2.0.0-rc.1", &f_pre, ManagementType::Managed);
++    let id_pre = h.register_tool(
++        "tool",
++        "rank",
++        "2.0.0-rc.1",
++        &f_pre,
++        ManagementType::Managed,
++    );
+     let id_ext = h.register_tool("tool", "rank", "1.5.0", &f_ext, ManagementType::External);
+     let id_man = h.register_tool("tool", "rank", "1.5.0", &f_man, ManagementType::Managed);
+     h.authorize(&id_pre);
+@@ -979,8 +1138,16 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
+     let req_arch = ResolutionRequest {
+         protocol_version: PROTOCOL_VERSION.to_string(),
+         idempotency_key: "rk-arch".to_string(),
+-        resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
+-        constraints: ResolutionConstraints { version: None, architecture: Some("arm64".to_string()), capability: "execute".to_string(), installation_id: None },
++        resource: ResourceSelector {
++            resource_type: "tool".to_string(),
++            name: "rank".to_string(),
++        },
++        constraints: ResolutionConstraints {
++            version: None,
++            architecture: Some("arm64".to_string()),
++            capability: "execute".to_string(),
++            installation_id: None,
++        },
+         preferences: vec![],
+         reason: "arch mismatch".to_string(),
+     };
+@@ -993,12 +1160,29 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
+     let req_ext = ResolutionRequest {
+         protocol_version: PROTOCOL_VERSION.to_string(),
+         idempotency_key: "rk-ext".to_string(),
+-        resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
+-        constraints: ResolutionConstraints { version: Some(">=1.0.0-alpha.1,<3.0.0".to_string()), architecture: Some("x86_64".to_string()), capability: "execute".to_string(), installation_id: None },
++        resource: ResourceSelector {
++            resource_type: "tool".to_string(),
++            name: "rank".to_string(),
++        },
++        constraints: ResolutionConstraints {
++            version: Some(">=1.0.0-alpha.1,<3.0.0".to_string()),
++            architecture: Some("x86_64".to_string()),
++            capability: "execute".to_string(),
++            installation_id: None,
++        },
+         preferences: vec!["external_first".to_string()],
+         reason: "external pref".to_string(),
+     };
+-    match resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ext).await.unwrap() {
++    match resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_ext,
++    )
++    .await
++    .unwrap()
++    {
+         ResolveApiResult::Resolved(r) => assert_eq!(r.installation_id, id_ext),
+         other => panic!("expected id_ext, got {other:?}"),
+     }
+@@ -1010,12 +1194,29 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
+     let req_man = ResolutionRequest {
+         protocol_version: PROTOCOL_VERSION.to_string(),
+         idempotency_key: "rk-man".to_string(),
+-        resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
+-        constraints: ResolutionConstraints { version: Some(">=1.5.0,<1.6.0".to_string()), architecture: Some("x86_64".to_string()), capability: "execute".to_string(), installation_id: None },
++        resource: ResourceSelector {
++            resource_type: "tool".to_string(),
++            name: "rank".to_string(),
++        },
++        constraints: ResolutionConstraints {
++            version: Some(">=1.5.0,<1.6.0".to_string()),
++            architecture: Some("x86_64".to_string()),
++            capability: "execute".to_string(),
++            installation_id: None,
++        },
+         preferences: vec!["managed_first".to_string()],
+         reason: "managed pref respects hard constraint".to_string(),
+     };
+-    match resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_man).await.unwrap() {
++    match resolve_resource(
++        &h.config.database_path(),
++        &writer,
++        &inflight,
++        &agent,
++        req_man,
++    )
++    .await
++    .unwrap()
++    {
+         ResolveApiResult::Resolved(r) => assert_eq!(r.installation_id, id_man),
+         other => panic!("expected id_man, got {other:?}"),
+     }
+@@ -1025,13 +1226,26 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
+         let h_rev = TestHarness::new();
+         let (w_rev, j_rev) = h_rev.spawn_writer();
+         let (ag_rev_id, ag_rev_tok) = h_rev.make_agent("rev-ranker");
+-        h_rev.grant(&ag_rev_id, Capability::ResourceResolve, "tool:rank", PermissionEffect::Allow);
++        h_rev.grant(
++            &ag_rev_id,
++            Capability::ResourceResolve,
++            "tool:rank",
++            PermissionEffect::Allow,
++        );
+         let rf_man = h_rev.create_fake_tool("rk/man.exe", b"man-bytes");
+         let rf_ext = h_rev.create_fake_tool("rk/ext.exe", b"ext-bytes");
+         let rf_pre = h_rev.create_fake_tool("rk/pre.exe", b"pre-bytes");
+-        let rid_man = h_rev.register_tool("tool", "rank", "1.5.0", &rf_man, ManagementType::Managed);
+-        let rid_ext = h_rev.register_tool("tool", "rank", "1.5.0", &rf_ext, ManagementType::External);
+-        let rid_pre = h_rev.register_tool("tool", "rank", "2.0.0-rc.1", &rf_pre, ManagementType::Managed);
++        let rid_man =
++            h_rev.register_tool("tool", "rank", "1.5.0", &rf_man, ManagementType::Managed);
++        let rid_ext =
++            h_rev.register_tool("tool", "rank", "1.5.0", &rf_ext, ManagementType::External);
++        let rid_pre = h_rev.register_tool(
++            "tool",
++            "rank",
++            "2.0.0-rc.1",
++            &rf_pre,
++            ManagementType::Managed,
++        );
+         h_rev.authorize(&rid_man);
+         h_rev.authorize(&rid_ext);
+         h_rev.authorize(&rid_pre);
+@@ -1040,12 +1254,29 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
+         let rreq = ResolutionRequest {
+             protocol_version: PROTOCOL_VERSION.to_string(),
+             idempotency_key: "rk-rev-order".to_string(),
+-            resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
+-            constraints: ResolutionConstraints { version: Some(">=1.0.0-alpha.1,<3.0.0".to_string()), architecture: Some("x86_64".to_string()), capability: "execute".to_string(), installation_id: None },
++            resource: ResourceSelector {
++                resource_type: "tool".to_string(),
++                name: "rank".to_string(),
++            },
++            constraints: ResolutionConstraints {
++                version: Some(">=1.0.0-alpha.1,<3.0.0".to_string()),
++                architecture: Some("x86_64".to_string()),
++                capability: "execute".to_string(),
++                installation_id: None,
++            },
+             preferences: vec!["external_first".to_string()],
+             reason: "order independence".to_string(),
+         };
+-        match resolve_resource(&h_rev.config.database_path(), &w_rev, &InflightIdempotencyGuard::default(), &ra, rreq).await.unwrap() {
++        match resolve_resource(
++            &h_rev.config.database_path(),
++            &w_rev,
++            &InflightIdempotencyGuard::default(),
++            &ra,
++            rreq,
++        )
++        .await
++        .unwrap()
++        {
+             ResolveApiResult::Resolved(r) => assert_eq!(r.installation_id, rid_ext),
+             other => panic!("expected rid_ext, got {other:?}"),
+         }
+@@ -1059,8 +1290,16 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
+     let req_tie = ResolutionRequest {
+         protocol_version: PROTOCOL_VERSION.to_string(),
+         idempotency_key: "rk-tie".to_string(),
+-        resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
+-        constraints: ResolutionConstraints { version: Some(">=1.5.0,<1.6.0".to_string()), architecture: Some("x86_64".to_string()), capability: "execute".to_string(), installation_id: None },
++        resource: ResourceSelector {
++            resource_type: "tool".to_string(),
++            name: "rank".to_string(),
++        },
++        constraints: ResolutionConstraints {
++            version: Some(">=1.5.0,<1.6.0".to_string()),
++            architecture: Some("x86_64".to_string()),
++            capability: "execute".to_string(),
++            installation_id: None,
++        },
+         preferences: vec!["managed_first".to_string()],
+         reason: "tie check".to_string(),
+     };
+@@ -1079,8 +1318,13 @@ fn aud_005_and_run_008_fail_closed_on_tampered_or_corrupt_db() {
+     let h = TestHarness::new();
+     {
+         let conn = h.open_writer();
+-        conn.execute_batch("DROP TRIGGER audit_no_update;").expect("drop");
+-        conn.execute("UPDATE audit_log SET action = 'evil' WHERE sequence = 1", []).expect("tamper");
++        conn.execute_batch("DROP TRIGGER audit_no_update;")
++            .expect("drop");
++        conn.execute(
++            "UPDATE audit_log SET action = 'evil' WHERE sequence = 1",
++            [],
++        )
++        .expect("tamper");
+     }
+     assert!(open_and_verify_database(&h.config.database_path()).is_err());
+ 
+@@ -1111,8 +1355,8 @@ fn int_007_passive_pe_header_architecture_parse() {
+     bytes[0x94..0x96].copy_from_slice(&240u16.to_le_bytes()); // SizeOfOptionalHeader = 240
+     bytes[0x98..0x9A].copy_from_slice(&0x020bu16.to_le_bytes()); // PE32+ magic
+     let pe_path = h.create_fake_tool("pe/synth_x64.exe", &bytes);
+-    let info = singularity::integrity::inspect_entrypoint_passive(&pe_path).expect("passive inspect");
++    let info =
++        singularity::integrity::inspect_entrypoint_passive(&pe_path).expect("passive inspect");
+     assert_eq!(info.architecture, Architecture::X86_64);
+     assert!(info.metadata_version.is_none());
+ }
+-
+diff --git a/SINGULARITY/tests/windows/windows_native.rs b/SINGULARITY/tests/windows/windows_native.rs
+index 094bc8c..05f394f 100644
+--- a/SINGULARITY/tests/windows/windows_native.rs
++++ b/SINGULARITY/tests/windows/windows_native.rs
+@@ -15,7 +15,10 @@ fn win_mutex_blocks_second_instance() {
+     let g1 = InstanceMutex::try_acquire(dir.path()).expect("first mutex");
+     assert_eq!(g1.name(), expected_name);
+     let g2 = InstanceMutex::try_acquire(dir.path());
+-    assert!(g2.is_err(), "second instance must be rejected by Win32 mutex");
++    assert!(
++        g2.is_err(),
++        "second instance must be rejected by Win32 mutex"
++    );
+     drop(g1);
+ 
+     let _g3 = InstanceMutex::try_acquire(dir.path()).expect("re-acquire mutex");

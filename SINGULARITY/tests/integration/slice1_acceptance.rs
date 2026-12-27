@@ -1,3 +1,4 @@
+use rusqlite::{params, Connection};
 use singularity::audit::{append_audit_in_tx, verify_audit_chain};
 use singularity::authentication::{authenticate_token, AgentRole, SecretToken};
 use singularity::authorization::{is_permitted, Capability, PermissionEffect};
@@ -18,13 +19,14 @@ use singularity::registry::{
     authorize_installation_in_tx, register_installation_in_tx, revoke_installation_in_tx,
     ManagementType, RegisterInstallationInput,
 };
-use singularity::resolver::canonical::{hash_request_payload, parse_strict_json, to_canonical_json};
+use singularity::resolver::canonical::{
+    hash_request_payload, parse_strict_json, to_canonical_json,
+};
 use singularity::resolver::version::{ParsedVersion, VersionConstraint, VersionError};
 use singularity::resolver::{
-    resolve_resource, Decision, InflightIdempotencyGuard, ResolutionConstraints,
-    ResolutionRequest, ResolveApiResult, ResourceSelector,
+    resolve_resource, Decision, InflightIdempotencyGuard, ResolutionConstraints, ResolutionRequest,
+    ResolveApiResult, ResourceSelector,
 };
-use rusqlite::{params, Connection};
 use std::collections::BTreeSet;
 use std::path::Path;
 use tempfile::TempDir;
@@ -43,8 +45,7 @@ impl TestHarness {
         let dir = TempDir::new().expect("tempdir");
         let config = AppConfig::new(dir.path().to_path_buf(), 0).expect("config");
         config.ensure_runtime_dirs().expect("runtime dirs");
-        let (mut conn, _) =
-            open_and_verify_database(&config.database_path()).expect("init db");
+        let (mut conn, _) = open_and_verify_database(&config.database_path()).expect("init db");
         let (owner_id, owner_tok) = bootstrap_owner(&mut conn, "owner").expect("bootstrap");
         let owner_token = owner_tok.expose_for_one_time_display().to_string();
         Self {
@@ -145,9 +146,8 @@ async fn http_call_with_host(
         .await
         .expect("connect");
     let payload = body.unwrap_or("");
-    let mut req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n"
-    );
+    let mut req =
+        format!("{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nConnection: close\r\n");
     if let Some(tok) = bearer {
         req.push_str(&format!("Authorization: Bearer {tok}\r\n"));
     }
@@ -190,7 +190,10 @@ fn db_001_to_db_005_schema_reader_and_migration() {
 
     // DB-001: Exactly 7 application tables.
     let actual = list_application_tables(&reader).expect("tables");
-    let expected: BTreeSet<String> = EXPECTED_APP_TABLES.iter().map(|s| (*s).to_string()).collect();
+    let expected: BTreeSet<String> = EXPECTED_APP_TABLES
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
     assert_eq!(actual, expected);
 
     // DB-002: Foreign keys enforced.
@@ -230,7 +233,10 @@ fn aud_001_to_aud_007_append_only_and_hash_chain() {
     assert!(rep.entries_checked >= 1);
 
     // AUD-001: UPDATE blocked by trigger.
-    let upd = conn.execute("UPDATE audit_log SET action = 'tampered' WHERE sequence = 1", []);
+    let upd = conn.execute(
+        "UPDATE audit_log SET action = 'tampered' WHERE sequence = 1",
+        [],
+    );
     assert!(upd.is_err());
 
     // AUD-002: DELETE blocked by trigger.
@@ -238,9 +244,13 @@ fn aud_001_to_aud_007_append_only_and_hash_chain() {
     assert!(del.is_err());
 
     // AUD-004: Drop trigger externally to simulate tampering -> verify detects mismatch.
-    conn.execute_batch("DROP TRIGGER audit_no_update;").expect("drop trigger");
-    conn.execute("UPDATE audit_log SET action = 'tampered' WHERE sequence = 1", [])
-        .expect("tamper");
+    conn.execute_batch("DROP TRIGGER audit_no_update;")
+        .expect("drop trigger");
+    conn.execute(
+        "UPDATE audit_log SET action = 'tampered' WHERE sequence = 1",
+        [],
+    )
+    .expect("tamper");
     assert!(verify_audit_chain(&conn).is_err());
 }
 
@@ -287,18 +297,41 @@ fn auth_004_006_007_010_011_and_hardened_tokens() {
     let reader = h.open_reader();
     let agent = authenticate_token(&reader, &SecretToken::from_raw(old_tok.clone()).unwrap())
         .expect("auth");
-    assert!(!is_permitted(&reader, &agent, Capability::ResourceResolve, "runtime:python").unwrap());
+    assert!(!is_permitted(
+        &reader,
+        &agent,
+        Capability::ResourceResolve,
+        "runtime:python"
+    )
+    .unwrap());
 
     // AUTH-007: DENY overrides ALLOW.
-    h.grant(&agent_id, Capability::ResourceResolve, "*", PermissionEffect::Allow);
-    assert!(is_permitted(&reader, &agent, Capability::ResourceResolve, "runtime:python").unwrap());
+    h.grant(
+        &agent_id,
+        Capability::ResourceResolve,
+        "*",
+        PermissionEffect::Allow,
+    );
+    assert!(is_permitted(
+        &reader,
+        &agent,
+        Capability::ResourceResolve,
+        "runtime:python"
+    )
+    .unwrap());
     h.grant(
         &agent_id,
         Capability::ResourceResolve,
         "runtime:python",
         PermissionEffect::Deny,
     );
-    assert!(!is_permitted(&reader, &agent, Capability::ResourceResolve, "runtime:python").unwrap());
+    assert!(!is_permitted(
+        &reader,
+        &agent,
+        Capability::ResourceResolve,
+        "runtime:python"
+    )
+    .unwrap());
 
     // AUTH-010: Raw token never stored in DB or audit.
     let dumped: String = reader
@@ -328,7 +361,13 @@ fn auth_004_006_007_010_011_and_hardened_tokens() {
 fn reg_001_to_reg_012_lifecycle_and_supersession() {
     let h = TestHarness::new();
     let file = h.create_fake_tool("py/python.exe", b"binary-v1");
-    let id1 = h.register_tool("runtime", "python", "3.12.4", &file, ManagementType::Managed);
+    let id1 = h.register_tool(
+        "runtime",
+        "python",
+        "3.12.4",
+        &file,
+        ManagementType::Managed,
+    );
 
     let reader = h.open_reader();
     let (lc, auth): (String, String) = reader
@@ -342,14 +381,26 @@ fn reg_001_to_reg_012_lifecycle_and_supersession() {
     assert_eq!(auth, "UNAUTHORIZED");
 
     // REG-011: Identical re-registration returns same ID.
-    let id1_dup = h.register_tool("runtime", "python", "3.12.4", &file, ManagementType::Managed);
+    let id1_dup = h.register_tool(
+        "runtime",
+        "python",
+        "3.12.4",
+        &file,
+        ManagementType::Managed,
+    );
     assert_eq!(id1, id1_dup);
 
     h.authorize(&id1);
 
     // REG-008 & REG-009: Different baseline supersedes old record without inheriting authorization.
     std::fs::write(&file, b"binary-v2").expect("overwrite");
-    let id2 = h.register_tool("runtime", "python", "3.12.10", &file, ManagementType::Managed);
+    let id2 = h.register_tool(
+        "runtime",
+        "python",
+        "3.12.10",
+        &file,
+        ManagementType::Managed,
+    );
     assert_ne!(id1, id2);
 
     let (old_lc, old_sup, old_auth): (String, Option<String>, String) = reader
@@ -459,7 +510,8 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
     });
 
     // DNS rebinding guard: reject non-loopback Host headers.
-    let (st_host, _) = http_call_with_host(port, "evil.example:47891", "GET", "/health", None, None).await;
+    let (st_host, _) =
+        http_call_with_host(port, "evil.example:47891", "GET", "/health", None, None).await;
     assert_eq!(st_host, 403);
 
     // RUN-004: Health minimal response.
@@ -484,7 +536,12 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
     assert_eq!(st, 401);
 
     let (agent_id, agent_tok) = h.make_agent("test-agent");
-    h.grant(&agent_id, Capability::ResourceResolve, "runtime:python", PermissionEffect::Allow);
+    h.grant(
+        &agent_id,
+        Capability::ResourceResolve,
+        "runtime:python",
+        PermissionEffect::Allow,
+    );
 
     let f1 = h.create_fake_tool("p1/python.exe", b"same-bytes");
     let f2 = h.create_fake_tool("p2/python.exe", b"same-bytes");
@@ -529,8 +586,20 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
     });
     let body_str = req_explicit.to_string();
     let (r1, r2) = tokio::join!(
-        http_call(port, "POST", "/api/v1/resolve", Some(&agent_tok), Some(&body_str)),
-        http_call(port, "POST", "/api/v1/resolve", Some(&agent_tok), Some(&body_str)),
+        http_call(
+            port,
+            "POST",
+            "/api/v1/resolve",
+            Some(&agent_tok),
+            Some(&body_str)
+        ),
+        http_call(
+            port,
+            "POST",
+            "/api/v1/resolve",
+            Some(&agent_tok),
+            Some(&body_str)
+        ),
     );
     assert_eq!(r1.0, 200);
     assert_eq!(r2.0, 200);
@@ -602,9 +671,15 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
     };
     let agent = authenticate_token(&reader, &SecretToken::from_raw(agent_tok).unwrap()).unwrap();
     let inflight = InflightIdempotencyGuard::default();
-    let res = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_tamper)
-        .await
-        .expect("resolve");
+    let res = resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_tamper,
+    )
+    .await
+    .expect("resolve");
     assert!(matches!(res, ResolveApiResult::Rejected { .. }));
 
     // RUN-006: Single-instance lock prevents second instance.
@@ -699,10 +774,21 @@ async fn auth_003_005_009_and_run_005_gateway_rbac_and_readiness() {
 
     // AUTH-003 & RES-016: Granted agent gets 200 and only sees permitted resources.
     let secret_tool = h.create_fake_tool("rb/secret.exe", b"secret-bytes");
-    let secret_id = h.register_tool("tool", "secret", "1.0.0", &secret_tool, ManagementType::External);
+    let secret_id = h.register_tool(
+        "tool",
+        "secret",
+        "1.0.0",
+        &secret_tool,
+        ManagementType::External,
+    );
     h.authorize(&inst_id);
     h.authorize(&secret_id);
-    h.grant(&agent_id, Capability::ResourceResolve, "tool:demo", PermissionEffect::Allow);
+    h.grant(
+        &agent_id,
+        Capability::ResourceResolve,
+        "tool:demo",
+        PermissionEffect::Allow,
+    );
 
     let (st_ok, list_body) =
         http_call(port, "GET", "/api/v1/resources", Some(&agent_tok), None).await;
@@ -732,7 +818,13 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
     let f_b = h.create_fake_tool("lc/b/python.exe", b"v1-bytes-b");
     let id_a = h.register_tool("runtime", "python", "3.12.5", &f_a, ManagementType::Managed);
     // REG-006: Same claimed_version allowed on two distinct paths.
-    let id_b = h.register_tool("runtime", "python", "3.12.5", &f_b, ManagementType::External);
+    let id_b = h.register_tool(
+        "runtime",
+        "python",
+        "3.12.5",
+        &f_b,
+        ManagementType::External,
+    );
     assert_ne!(id_a, id_b);
 
     let reader = h.open_reader();
@@ -755,9 +847,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
         preferences: vec![],
         reason: "should fail unauthorized".to_string(),
     };
-    let res_unauth = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_unauth)
-        .await
-        .expect("resolve");
+    let res_unauth = resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_unauth,
+    )
+    .await
+    .expect("resolve");
     assert!(matches!(
         res_unauth,
         ResolveApiResult::Rejected { http_status: 404, ref body } if body.decision == "RESOURCE_UNAVAILABLE"
@@ -781,9 +879,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
         preferences: vec!["managed_first".to_string()],
         reason: "authorized resolve".to_string(),
     };
-    let first = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ok.clone())
-        .await
-        .expect("first resolve");
+    let first = resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_ok.clone(),
+    )
+    .await
+    .expect("first resolve");
     let (req_id_1, checked_at_1) = match first {
         ResolveApiResult::Resolved(r) => {
             assert!(!r.replayed);
@@ -796,9 +900,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
     };
 
     // IDEM-001 & IDEM-004: Replay preserves request_id and checked_at.
-    let second = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ok.clone())
-        .await
-        .expect("second resolve");
+    let second = resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_ok.clone(),
+    )
+    .await
+    .expect("second resolve");
     match second {
         ResolveApiResult::Resolved(r) => {
             assert!(r.replayed);
@@ -823,8 +933,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
     // DB-010: requests table rejects UPDATE and DELETE.
     {
         let w = h.open_writer();
-        assert!(w.execute("UPDATE requests SET decision = 'DENIED' WHERE id = ?1", params![req_id_1]).is_err());
-        assert!(w.execute("DELETE FROM requests WHERE id = ?1", params![req_id_1]).is_err());
+        assert!(w
+            .execute(
+                "UPDATE requests SET decision = 'DENIED' WHERE id = ?1",
+                params![req_id_1]
+            )
+            .is_err());
+        assert!(w
+            .execute("DELETE FROM requests WHERE id = ?1", params![req_id_1])
+            .is_err());
     }
 
     // IDEM-007: Replay after permission revocation hides path.
@@ -839,16 +956,27 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
         )
         .expect("revoke perm");
     }
-    let replay_no_perm = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ok.clone())
-        .await
-        .expect("replay no perm");
+    let replay_no_perm = resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_ok.clone(),
+    )
+    .await
+    .expect("replay no perm");
     assert!(matches!(
         replay_no_perm,
         ResolveApiResult::ReplayDenied(ref d) if d.reason == "PERMISSION_DENIED" && d.replayed
     ));
 
     // Re-grant permission, then supersede id_a -> REG-010, REG-012, IDEM-008.
-    h.grant(&agent_id, Capability::ResourceResolve, "runtime:python", PermissionEffect::Allow);
+    h.grant(
+        &agent_id,
+        Capability::ResourceResolve,
+        "runtime:python",
+        PermissionEffect::Allow,
+    );
     let old_hash: Vec<u8> = reader
         .query_row(
             "SELECT baseline_hash FROM resource_installations WHERE id = ?1",
@@ -878,9 +1006,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
     assert_eq!(old_hash, old_hash_after);
 
     // IDEM-008: Replay after supersession denies path disclosure.
-    let replay_sup = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ok)
-        .await
-        .expect("replay superseded");
+    let replay_sup = resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_ok,
+    )
+    .await
+    .expect("replay superseded");
     assert!(matches!(
         replay_sup,
         ResolveApiResult::ReplayDenied(ref d) if d.reason == "INSTALLATION_SUPERSEDED" && d.replayed
@@ -905,9 +1039,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
         preferences: vec![],
         reason: "missing file".to_string(),
     };
-    let res_missing = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_missing)
-        .await
-        .expect("missing");
+    let res_missing = resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_missing,
+    )
+    .await
+    .expect("missing");
     assert!(matches!(
         res_missing,
         ResolveApiResult::Rejected { http_status: 404, ref body } if body.decision == "RESOURCE_UNAVAILABLE"
@@ -930,9 +1070,15 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
         preferences: vec![],
         reason: "revoked check".to_string(),
     };
-    let res_rev = resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_rev)
-        .await
-        .expect("revoked");
+    let res_rev = resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_rev,
+    )
+    .await
+    .expect("revoked");
     assert!(matches!(
         res_rev,
         ResolveApiResult::Rejected { http_status: 404, ref body } if body.decision == "RESOURCE_UNAVAILABLE"
@@ -940,7 +1086,9 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
 
     // DB-006 & AUD-007: Permission & lifecycle actions present in audit log.
     let audit_actions: String = reader
-        .query_row("SELECT group_concat(action, ',') FROM audit_log", [], |r| r.get(0))
+        .query_row("SELECT group_concat(action, ',') FROM audit_log", [], |r| {
+            r.get(0)
+        })
         .unwrap_or_default();
     assert!(audit_actions.contains("permission.granted"));
     assert!(audit_actions.contains("permission.revoked"));
@@ -958,14 +1106,25 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
     let (writer, writer_join) = h.spawn_writer();
     let inflight = InflightIdempotencyGuard::default();
     let (agent_id, agent_tok) = h.make_agent("ranker");
-    h.grant(&agent_id, Capability::ResourceResolve, "tool:rank", PermissionEffect::Allow);
+    h.grant(
+        &agent_id,
+        Capability::ResourceResolve,
+        "tool:rank",
+        PermissionEffect::Allow,
+    );
 
     let f_pre = h.create_fake_tool("rk/pre.exe", b"pre-bytes");
     let f_ext = h.create_fake_tool("rk/ext.exe", b"ext-bytes");
     let f_man = h.create_fake_tool("rk/man.exe", b"man-bytes");
     let f_tie = h.create_fake_tool("rk/tie.exe", b"tie-diff-bytes");
 
-    let id_pre = h.register_tool("tool", "rank", "2.0.0-rc.1", &f_pre, ManagementType::Managed);
+    let id_pre = h.register_tool(
+        "tool",
+        "rank",
+        "2.0.0-rc.1",
+        &f_pre,
+        ManagementType::Managed,
+    );
     let id_ext = h.register_tool("tool", "rank", "1.5.0", &f_ext, ManagementType::External);
     let id_man = h.register_tool("tool", "rank", "1.5.0", &f_man, ManagementType::Managed);
     h.authorize(&id_pre);
@@ -979,8 +1138,16 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
     let req_arch = ResolutionRequest {
         protocol_version: PROTOCOL_VERSION.to_string(),
         idempotency_key: "rk-arch".to_string(),
-        resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
-        constraints: ResolutionConstraints { version: None, architecture: Some("arm64".to_string()), capability: "execute".to_string(), installation_id: None },
+        resource: ResourceSelector {
+            resource_type: "tool".to_string(),
+            name: "rank".to_string(),
+        },
+        constraints: ResolutionConstraints {
+            version: None,
+            architecture: Some("arm64".to_string()),
+            capability: "execute".to_string(),
+            installation_id: None,
+        },
         preferences: vec![],
         reason: "arch mismatch".to_string(),
     };
@@ -993,12 +1160,29 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
     let req_ext = ResolutionRequest {
         protocol_version: PROTOCOL_VERSION.to_string(),
         idempotency_key: "rk-ext".to_string(),
-        resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
-        constraints: ResolutionConstraints { version: Some(">=1.0.0-alpha.1,<3.0.0".to_string()), architecture: Some("x86_64".to_string()), capability: "execute".to_string(), installation_id: None },
+        resource: ResourceSelector {
+            resource_type: "tool".to_string(),
+            name: "rank".to_string(),
+        },
+        constraints: ResolutionConstraints {
+            version: Some(">=1.0.0-alpha.1,<3.0.0".to_string()),
+            architecture: Some("x86_64".to_string()),
+            capability: "execute".to_string(),
+            installation_id: None,
+        },
         preferences: vec!["external_first".to_string()],
         reason: "external pref".to_string(),
     };
-    match resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_ext).await.unwrap() {
+    match resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_ext,
+    )
+    .await
+    .unwrap()
+    {
         ResolveApiResult::Resolved(r) => assert_eq!(r.installation_id, id_ext),
         other => panic!("expected id_ext, got {other:?}"),
     }
@@ -1010,12 +1194,29 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
     let req_man = ResolutionRequest {
         protocol_version: PROTOCOL_VERSION.to_string(),
         idempotency_key: "rk-man".to_string(),
-        resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
-        constraints: ResolutionConstraints { version: Some(">=1.5.0,<1.6.0".to_string()), architecture: Some("x86_64".to_string()), capability: "execute".to_string(), installation_id: None },
+        resource: ResourceSelector {
+            resource_type: "tool".to_string(),
+            name: "rank".to_string(),
+        },
+        constraints: ResolutionConstraints {
+            version: Some(">=1.5.0,<1.6.0".to_string()),
+            architecture: Some("x86_64".to_string()),
+            capability: "execute".to_string(),
+            installation_id: None,
+        },
         preferences: vec!["managed_first".to_string()],
         reason: "managed pref respects hard constraint".to_string(),
     };
-    match resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, req_man).await.unwrap() {
+    match resolve_resource(
+        &h.config.database_path(),
+        &writer,
+        &inflight,
+        &agent,
+        req_man,
+    )
+    .await
+    .unwrap()
+    {
         ResolveApiResult::Resolved(r) => assert_eq!(r.installation_id, id_man),
         other => panic!("expected id_man, got {other:?}"),
     }
@@ -1025,13 +1226,26 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
         let h_rev = TestHarness::new();
         let (w_rev, j_rev) = h_rev.spawn_writer();
         let (ag_rev_id, ag_rev_tok) = h_rev.make_agent("rev-ranker");
-        h_rev.grant(&ag_rev_id, Capability::ResourceResolve, "tool:rank", PermissionEffect::Allow);
+        h_rev.grant(
+            &ag_rev_id,
+            Capability::ResourceResolve,
+            "tool:rank",
+            PermissionEffect::Allow,
+        );
         let rf_man = h_rev.create_fake_tool("rk/man.exe", b"man-bytes");
         let rf_ext = h_rev.create_fake_tool("rk/ext.exe", b"ext-bytes");
         let rf_pre = h_rev.create_fake_tool("rk/pre.exe", b"pre-bytes");
-        let rid_man = h_rev.register_tool("tool", "rank", "1.5.0", &rf_man, ManagementType::Managed);
-        let rid_ext = h_rev.register_tool("tool", "rank", "1.5.0", &rf_ext, ManagementType::External);
-        let rid_pre = h_rev.register_tool("tool", "rank", "2.0.0-rc.1", &rf_pre, ManagementType::Managed);
+        let rid_man =
+            h_rev.register_tool("tool", "rank", "1.5.0", &rf_man, ManagementType::Managed);
+        let rid_ext =
+            h_rev.register_tool("tool", "rank", "1.5.0", &rf_ext, ManagementType::External);
+        let rid_pre = h_rev.register_tool(
+            "tool",
+            "rank",
+            "2.0.0-rc.1",
+            &rf_pre,
+            ManagementType::Managed,
+        );
         h_rev.authorize(&rid_man);
         h_rev.authorize(&rid_ext);
         h_rev.authorize(&rid_pre);
@@ -1040,12 +1254,29 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
         let rreq = ResolutionRequest {
             protocol_version: PROTOCOL_VERSION.to_string(),
             idempotency_key: "rk-rev-order".to_string(),
-            resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
-            constraints: ResolutionConstraints { version: Some(">=1.0.0-alpha.1,<3.0.0".to_string()), architecture: Some("x86_64".to_string()), capability: "execute".to_string(), installation_id: None },
+            resource: ResourceSelector {
+                resource_type: "tool".to_string(),
+                name: "rank".to_string(),
+            },
+            constraints: ResolutionConstraints {
+                version: Some(">=1.0.0-alpha.1,<3.0.0".to_string()),
+                architecture: Some("x86_64".to_string()),
+                capability: "execute".to_string(),
+                installation_id: None,
+            },
             preferences: vec!["external_first".to_string()],
             reason: "order independence".to_string(),
         };
-        match resolve_resource(&h_rev.config.database_path(), &w_rev, &InflightIdempotencyGuard::default(), &ra, rreq).await.unwrap() {
+        match resolve_resource(
+            &h_rev.config.database_path(),
+            &w_rev,
+            &InflightIdempotencyGuard::default(),
+            &ra,
+            rreq,
+        )
+        .await
+        .unwrap()
+        {
             ResolveApiResult::Resolved(r) => assert_eq!(r.installation_id, rid_ext),
             other => panic!("expected rid_ext, got {other:?}"),
         }
@@ -1059,8 +1290,16 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
     let req_tie = ResolutionRequest {
         protocol_version: PROTOCOL_VERSION.to_string(),
         idempotency_key: "rk-tie".to_string(),
-        resource: ResourceSelector { resource_type: "tool".to_string(), name: "rank".to_string() },
-        constraints: ResolutionConstraints { version: Some(">=1.5.0,<1.6.0".to_string()), architecture: Some("x86_64".to_string()), capability: "execute".to_string(), installation_id: None },
+        resource: ResourceSelector {
+            resource_type: "tool".to_string(),
+            name: "rank".to_string(),
+        },
+        constraints: ResolutionConstraints {
+            version: Some(">=1.5.0,<1.6.0".to_string()),
+            architecture: Some("x86_64".to_string()),
+            capability: "execute".to_string(),
+            installation_id: None,
+        },
         preferences: vec!["managed_first".to_string()],
         reason: "tie check".to_string(),
     };
@@ -1079,8 +1318,13 @@ fn aud_005_and_run_008_fail_closed_on_tampered_or_corrupt_db() {
     let h = TestHarness::new();
     {
         let conn = h.open_writer();
-        conn.execute_batch("DROP TRIGGER audit_no_update;").expect("drop");
-        conn.execute("UPDATE audit_log SET action = 'evil' WHERE sequence = 1", []).expect("tamper");
+        conn.execute_batch("DROP TRIGGER audit_no_update;")
+            .expect("drop");
+        conn.execute(
+            "UPDATE audit_log SET action = 'evil' WHERE sequence = 1",
+            [],
+        )
+        .expect("tamper");
     }
     assert!(open_and_verify_database(&h.config.database_path()).is_err());
 
@@ -1111,8 +1355,8 @@ fn int_007_passive_pe_header_architecture_parse() {
     bytes[0x94..0x96].copy_from_slice(&240u16.to_le_bytes()); // SizeOfOptionalHeader = 240
     bytes[0x98..0x9A].copy_from_slice(&0x020bu16.to_le_bytes()); // PE32+ magic
     let pe_path = h.create_fake_tool("pe/synth_x64.exe", &bytes);
-    let info = singularity::integrity::inspect_entrypoint_passive(&pe_path).expect("passive inspect");
+    let info =
+        singularity::integrity::inspect_entrypoint_passive(&pe_path).expect("passive inspect");
     assert_eq!(info.architecture, Architecture::X86_64);
     assert!(info.metadata_version.is_none());
 }
-

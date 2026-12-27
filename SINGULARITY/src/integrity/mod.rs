@@ -177,10 +177,7 @@ fn parse_numeric_prefix(s: &str) -> Option<Vec<u64>> {
         return None;
     }
     // Strip prerelease/build suffix only if separated cleanly after numeric core.
-    let core = trimmed
-        .split(['-', '+'])
-        .next()
-        .unwrap_or(trimmed);
+    let core = trimmed.split(['-', '+']).next().unwrap_or(trimmed);
     let mut parts = Vec::new();
     for seg in core.split('.') {
         if seg.is_empty() || !seg.bytes().all(|b| b.is_ascii_digit()) {
@@ -250,11 +247,7 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
     };
 
     if opt_header_size < 96 || opt_header_size > 4096 || num_sections == 0 || num_sections > 96 {
-        return (
-            arch,
-            None,
-            "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string(),
-        );
+        return (arch, None, "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string());
     }
 
     let mut opt = vec![0u8; opt_header_size];
@@ -269,17 +262,13 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
     let magic = u16::from_le_bytes([opt[0], opt[1]]);
     // DataDirectory[2] is IMAGE_DIRECTORY_ENTRY_RESOURCE.
     let (data_dir_offset, num_rva_offset) = match magic {
-        0x010b => (96usize, 92usize),  // PE32
+        0x010b => (96usize, 92usize),   // PE32
         0x020b => (112usize, 108usize), // PE32+
         _ => return (arch, None, "UNAVAILABLE_UNKNOWN_PE_MAGIC".to_string()),
     };
 
     if opt.len() < data_dir_offset + 24 || opt.len() < num_rva_offset + 4 {
-        return (
-            arch,
-            None,
-            "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string(),
-        );
+        return (arch, None, "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string());
     }
     let num_rva = u32::from_le_bytes([
         opt[num_rva_offset],
@@ -288,11 +277,7 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
         opt[num_rva_offset + 3],
     ]);
     if num_rva <= 2 || num_rva > 16 {
-        return (
-            arch,
-            None,
-            "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string(),
-        );
+        return (arch, None, "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string());
     }
 
     let rsrc_entry_off = data_dir_offset + 2 * 8;
@@ -309,11 +294,7 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
         opt[rsrc_entry_off + 7],
     ]);
     if rsrc_rva == 0 || rsrc_size == 0 {
-        return (
-            arch,
-            None,
-            "UNAVAILABLE_NO_VERSION_RESOURCE".to_string(),
-        );
+        return (arch, None, "UNAVAILABLE_NO_VERSION_RESOURCE".to_string());
     }
 
     // Read section headers to map RVA -> file offset.
@@ -344,19 +325,11 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
 
     let read_len = (rsrc_size as usize).min(MAX_PE_RESOURCE_BYTES);
     if file.seek(SeekFrom::Start(rsrc_file_off as u64)).is_err() {
-        return (
-            arch,
-            None,
-            "UNAVAILABLE_RESOURCE_SEEK_ERROR".to_string(),
-        );
+        return (arch, None, "UNAVAILABLE_RESOURCE_SEEK_ERROR".to_string());
     }
     let mut rsrc_bytes = vec![0u8; read_len];
     if file.read_exact(&mut rsrc_bytes).is_err() {
-        return (
-            arch,
-            None,
-            "UNAVAILABLE_RESOURCE_READ_ERROR".to_string(),
-        );
+        return (arch, None, "UNAVAILABLE_RESOURCE_READ_ERROR".to_string());
     }
 
     match extract_rt_version(&rsrc_bytes, rsrc_rva, &sections, &mut file) {
@@ -387,7 +360,11 @@ fn read_u32(bytes: &[u8], off: usize) -> Option<u32> {
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
-fn find_dir_entry_offset(rsrc: &[u8], dir_off: usize, target_id: Option<u32>) -> Option<(u32, bool)> {
+fn find_dir_entry_offset(
+    rsrc: &[u8],
+    dir_off: usize,
+    target_id: Option<u32>,
+) -> Option<(u32, bool)> {
     let named = read_u16(rsrc, dir_off + 12)? as usize;
     let id_count = read_u16(rsrc, dir_off + 14)? as usize;
     let total = named.saturating_add(id_count);

@@ -321,9 +321,8 @@ fn cmd_agent(config: &AppConfig, action: AgentCommand) -> Result<(), String> {
     let (_mutex, mut conn, owner_id) = require_offline_owner_conn(config)?;
     match action {
         AgentCommand::Register { name } => {
-            let (agent_id, token) =
-                register_agent(&mut conn, &owner_id, &name, AgentRole::Agent)
-                    .map_err(|e| e.to_string())?;
+            let (agent_id, token) = register_agent(&mut conn, &owner_id, &name, AgentRole::Agent)
+                .map_err(|e| e.to_string())?;
             println!("agent_id: {agent_id}");
             println!("name: {name}");
             println!("IMPORTANT: Store this AGENT token securely. It will NEVER be shown again:");

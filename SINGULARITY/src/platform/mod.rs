@@ -62,10 +62,7 @@ fn normalize_root_for_mutex(root_dir: &Path) -> String {
 /// Validates a path and resolves its canonical identity without executing it.
 pub fn canonicalize_installation_path(raw_path: &str) -> Result<CanonicalPathInfo, PlatformError> {
     if raw_path.trim().is_empty() {
-        return Err(PlatformError::new(
-            "INVALID_PATH",
-            "path must not be empty",
-        ));
+        return Err(PlatformError::new("INVALID_PATH", "path must not be empty"));
     }
     if raw_path.contains('\0') {
         return Err(PlatformError::new(
@@ -118,9 +115,7 @@ pub fn validate_windows_path_syntax(raw_path: &str) -> Result<(), PlatformError>
         ));
     }
 
-    let after_prefix = raw_path
-        .strip_prefix(r"\\?\")
-        .unwrap_or(raw_path);
+    let after_prefix = raw_path.strip_prefix(r"\\?\").unwrap_or(raw_path);
     let rest = &after_prefix[2..]; // Skip `X:`.
 
     // Reject Alternate Data Streams (any colon after drive prefix).
@@ -175,9 +170,28 @@ fn is_reserved_dos_name(segment: &str) -> bool {
         .to_ascii_uppercase();
     matches!(
         base.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL"
-            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
-            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
     )
 }
 
@@ -221,10 +235,7 @@ enum MutexInner {
         name: String,
     },
     #[cfg(not(windows))]
-    Unix {
-        _file: std::fs::File,
-        name: String,
-    },
+    Unix { _file: std::fs::File, name: String },
 }
 
 impl InstanceMutex {
@@ -275,11 +286,11 @@ mod windows_impl {
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, GetFileAttributesW, GetFileInformationByHandle, GetFileInformationByHandleEx,
-        GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_CASE_SENSITIVE_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileCaseSensitiveInfo,
+        CreateFileW, FileCaseSensitiveInfo, GetFileAttributesW, GetFileInformationByHandle,
+        GetFileInformationByHandleEx, GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_CASE_SENSITIVE_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
         INVALID_FILE_ATTRIBUTES, OPEN_EXISTING, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
@@ -314,9 +325,7 @@ mod windows_impl {
                     }
                     let _ = ready_tx.send(Err(PlatformError::new(
                         "INSTANCE_ALREADY_RUNNING",
-                        format!(
-                            "another SINGULARITY instance holds mutex '{thread_name}'"
-                        ),
+                        format!("another SINGULARITY instance holds mutex '{thread_name}'"),
                     )));
                     return;
                 }
@@ -469,9 +478,8 @@ mod windows_impl {
     ) -> Result<(String, BY_HANDLE_FILE_INFORMATION, Option<bool>), PlatformError> {
         let mut buf = vec![0u16; 1024];
         let flags = FILE_NAME_NORMALIZED | VOLUME_NAME_DOS;
-        let mut len = unsafe {
-            GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, flags)
-        };
+        let mut len =
+            unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as u32, flags) };
         if len == 0 {
             let code = unsafe { GetLastError() };
             return Err(PlatformError::new(
@@ -640,10 +648,7 @@ mod unix_impl {
     ) -> Result<CanonicalPathInfo, PlatformError> {
         let path = Path::new(raw_path);
         if !path.is_absolute() {
-            return Err(PlatformError::new(
-                "INVALID_PATH",
-                "path must be absolute",
-            ));
+            return Err(PlatformError::new("INVALID_PATH", "path must be absolute"));
         }
         for comp in path.components() {
             if matches!(comp, std::path::Component::ParentDir) {

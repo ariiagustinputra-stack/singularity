@@ -84,7 +84,11 @@ async fn enforce_loopback_host(
 ) -> Response {
     if let Some(host_val) = req.headers().get(axum::http::header::HOST) {
         let Ok(host_str) = host_val.to_str() else {
-            return json_error(StatusCode::BAD_REQUEST, "INVALID_REQUEST", "invalid Host header");
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+                "invalid Host header",
+            );
         };
         let host_only = if host_str.starts_with('[') {
             host_str
@@ -163,11 +167,13 @@ async fn authenticate_request(
     };
 
     let db_path = state.db_path.clone();
-    let res = tokio::task::spawn_blocking(move || -> Result<AuthenticatedAgent, crate::authentication::AuthError> {
-        let reader = open_reader_connection(&db_path)
-            .map_err(|e| crate::authentication::AuthError::Internal(e.to_string()))?;
-        authenticate_token(&reader, &token)
-    })
+    let res = tokio::task::spawn_blocking(
+        move || -> Result<AuthenticatedAgent, crate::authentication::AuthError> {
+            let reader = open_reader_connection(&db_path)
+                .map_err(|e| crate::authentication::AuthError::Internal(e.to_string()))?;
+            authenticate_token(&reader, &token)
+        },
+    )
     .await;
 
     match res {
@@ -286,10 +292,12 @@ async fn get_request_handler(
     };
 
     let db_path = state.db_path.clone();
-    let fetch_res = tokio::task::spawn_blocking(move || -> Result<Option<crate::resolver::StoredRequest>, DatabaseError> {
-        let reader = open_reader_connection(&db_path)?;
-        fetch_request_by_id(&reader, &valid_id)
-    })
+    let fetch_res = tokio::task::spawn_blocking(
+        move || -> Result<Option<crate::resolver::StoredRequest>, DatabaseError> {
+            let reader = open_reader_connection(&db_path)?;
+            fetch_request_by_id(&reader, &valid_id)
+        },
+    )
     .await;
 
     let stored = match fetch_res {
@@ -395,9 +403,11 @@ async fn list_resources_handler(State(state): State<AppState>, headers: HeaderMa
     .await;
 
     match res {
-        Ok(Ok(Some(resources))) => {
-            (StatusCode::OK, Json(serde_json::json!({ "resources": resources }))).into_response()
-        }
+        Ok(Ok(Some(resources))) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "resources": resources })),
+        )
+            .into_response(),
         Ok(Ok(None)) => json_error(
             StatusCode::FORBIDDEN,
             "PERMISSION_DENIED",
@@ -511,10 +521,13 @@ async fn register_installation_handler(
     // Perform path canonicalization + passive hashing on blocking thread pool (NO execution!).
     let raw_path = req.path.clone();
     let inspect_res = tokio::task::spawn_blocking(move || {
-        let canon = canonicalize_installation_path(&raw_path)
-            .map_err(|e| (e.code, e.message))?;
-        let passive = inspect_entrypoint_passive(&canon.os_path)
-            .map_err(|obs| ("RESOURCE_UNAVAILABLE", format!("file inspection failed: {}", obs.as_str())))?;
+        let canon = canonicalize_installation_path(&raw_path).map_err(|e| (e.code, e.message))?;
+        let passive = inspect_entrypoint_passive(&canon.os_path).map_err(|obs| {
+            (
+                "RESOURCE_UNAVAILABLE",
+                format!("file inspection failed: {}", obs.as_str()),
+            )
+        })?;
         Ok::<_, (&'static str, String)>((canon, passive))
     })
     .await;

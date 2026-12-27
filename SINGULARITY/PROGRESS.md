@@ -15,11 +15,12 @@
 - [x] Static Rust bracket check (18 `.rs` files, 0 issues) and rename cleanliness check (0 stray active legacy refs).
 - [x] **AUD-07**: Mandatory per-target discovery and execution gates for `slice1_acceptance` and `windows_native` enforced in `.github/workflows/windows-build.yml` (dead `$hasAcceptance`/`$hasWindows` removed, per-target logs saved, silent-skip guard active).
 - [x] **AUD-08**: `dist\TEST-REPORT.txt` generated dynamically from actual CI execution outputs before ZIP/FIX-02/FIX-01 hashing (never copied from pre-CI `TEST-REPORT.md`); `scripts/verify_workflow_order.py` expanded to 21/21 checks passing.
+- [x] Official `rustfmt 1.84.1` patch (`fmt-changes.patch`, 12 `.rs` files, `+497/-253`, SHA-256 `5e92e39d...`) applied cleanly with zero conflicts and verified reversible (`git apply --check --reverse`).
 
 ## Pending (Requires External Environment)
 
-- [ ] Run `bootstrap-lockfile.yml` (or `cargo generate-lockfile`) and commit genuine `Cargo.lock`.
-- [ ] Run `windows-build.yml` (`cargo fmt`, `cargo clippy --locked`, `cargo test --locked`, `cargo build --release --locked`) and confirm `1.84.1` crate compatibility.
+- [x] Genuine `Cargo.lock` generated via GitHub Actions (`bootstrap-lockfile.yml`) and committed to `SINGULARITY/Cargo.lock` on GitHub (not stored in AI Studio sandbox; must be preserved on sync).
+- [ ] Re-run `windows-build.yml` (`cargo fmt --check`, `cargo clippy --locked`, `cargo test --locked`, `cargo build --release --locked`) and confirm `1.84.1` crate compatibility (Clippy, compilation, and tests NOT yet verified).
 - [ ] Execute native Windows 11 tests (`tests/windows/windows_native.rs`) and smoke-test `singularity.exe`.
 - [ ] Execute real Kilo Code integration (`KILO-001`..`KILO-010`) using `KILO-INTEGRATION.md` and `scripts/run-kilo-demo.ps1`.
 - [ ] Submit real CI logs & Kilo results to auditor before advancing status to `ACCEPTANCE PASSED`.

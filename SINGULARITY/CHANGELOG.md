@@ -1,5 +1,15 @@
 # CHANGELOG — SINGULARITY
 
+## [0.1.3-slice1-rustfmt] — 2026-12-27
+
+### Formatted (Official GitHub Actions rustfmt 1.84.1 Patch)
+- Applied official `fmt-changes.patch` (`59,248` bytes, SHA-256 `5e92e39d0ff707ed407b822e0586e2a74fe09bbc17e83a647fcf9c5d2786feee`, pure LF) cleanly via `git apply` with zero conflicts and verified `git apply --check --reverse` passes:
+  - 12 files formatted (`497 insertions(+), 253 deletions(-)`): `src/authentication/mod.rs`, `src/authorization/mod.rs`, `src/cli/mod.rs`, `src/database/mod.rs`, `src/gateway/mod.rs`, `src/integrity/mod.rs`, `src/platform/mod.rs`, `src/registry/mod.rs`, `src/resolver/mod.rs`, `src/resolver/version.rs`, `tests/integration/slice1_acceptance.rs`, `tests/windows/windows_native.rs`.
+- Zero business logic, security policy, database schema, or test assertion changes.
+- Genuine `SINGULARITY/Cargo.lock` remains untouched on GitHub (not present or fabricated in the AI Studio sandbox).
+- All workflows and quality gates remain strictly enabled. Note: formatting shifted some line numbers inside the 12 formatted `.rs` files relative to pre-rustfmt `:L<n>` citations in `ACCEPTANCE-TESTS.md` (all citations remain within file bounds).
+- Compilation, Clippy, and Rust tests have **NOT** been verified yet.
+
 ## [0.1.2-slice1-final-ci] — 2026-12-27
 
 ### Fixed (Final CI Corrections AUD-07 & AUD-08)

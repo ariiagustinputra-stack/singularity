@@ -25,10 +25,7 @@ impl SecretToken {
         if trimmed.len() < 32 || trimmed.len() > 256 {
             return Err(AuthError::InvalidToken);
         }
-        if !trimmed
-            .bytes()
-            .all(|b| b.is_ascii_graphic())
-        {
+        if !trimmed.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(AuthError::InvalidToken);
         }
         Ok(Self(trimmed.to_string()))

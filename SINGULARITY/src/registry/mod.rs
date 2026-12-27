@@ -4,9 +4,13 @@ use serde::{Deserialize, Serialize};
 use crate::audit::append_audit_in_tx;
 use crate::authentication::AuthenticatedAgent;
 use crate::authorization::{is_permitted, resource_scope, Capability};
-use crate::config::{new_uuid_v4, now_unix_ms, validate_resource_name, validate_resource_type, validate_uuid_v4};
+use crate::config::{
+    new_uuid_v4, now_unix_ms, validate_resource_name, validate_resource_type, validate_uuid_v4,
+};
 use crate::database::DatabaseError;
-use crate::integrity::{compare_claimed_and_metadata, Architecture, MetadataComparison, HASH_SCOPE_ENTRYPOINT_ONLY};
+use crate::integrity::{
+    compare_claimed_and_metadata, Architecture, MetadataComparison, HASH_SCOPE_ENTRYPOINT_ONLY,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -551,7 +555,10 @@ pub fn load_installations_for_resource(
         .map_err(|e| DatabaseError(e.to_string()))?;
 
     let rows = stmt
-        .query_map(params![resource_type, resource_name], decode_installation_row)
+        .query_map(
+            params![resource_type, resource_name],
+            decode_installation_row,
+        )
         .map_err(|e| DatabaseError(e.to_string()))?;
 
     let mut out = Vec::new();
@@ -641,19 +648,23 @@ pub fn list_visible_resources(
             }
 
             let hash_vec: Vec<u8> = row.get(9).map_err(|e| DatabaseError(e.to_string()))?;
-            result.last_mut().unwrap().installations.push(VisibleInstallationView {
-                installation_id: id,
-                claimed_version: row.get(4).map_err(|e| DatabaseError(e.to_string()))?,
-                architecture: row.get(5).map_err(|e| DatabaseError(e.to_string()))?,
-                management_type: row.get(6).map_err(|e| DatabaseError(e.to_string()))?,
-                lifecycle_status: lifecycle,
-                authorization_status: auth,
-                baseline_hash: hex::encode(hash_vec),
-                hash_scope: row.get(10).map_err(|e| DatabaseError(e.to_string()))?,
-                metadata_version: row.get(11).map_err(|e| DatabaseError(e.to_string()))?,
-                registered_at: row.get(12).map_err(|e| DatabaseError(e.to_string()))?,
-                superseded_by: row.get(13).map_err(|e| DatabaseError(e.to_string()))?,
-            });
+            result
+                .last_mut()
+                .unwrap()
+                .installations
+                .push(VisibleInstallationView {
+                    installation_id: id,
+                    claimed_version: row.get(4).map_err(|e| DatabaseError(e.to_string()))?,
+                    architecture: row.get(5).map_err(|e| DatabaseError(e.to_string()))?,
+                    management_type: row.get(6).map_err(|e| DatabaseError(e.to_string()))?,
+                    lifecycle_status: lifecycle,
+                    authorization_status: auth,
+                    baseline_hash: hex::encode(hash_vec),
+                    hash_scope: row.get(10).map_err(|e| DatabaseError(e.to_string()))?,
+                    metadata_version: row.get(11).map_err(|e| DatabaseError(e.to_string()))?,
+                    registered_at: row.get(12).map_err(|e| DatabaseError(e.to_string()))?,
+                    superseded_by: row.get(13).map_err(|e| DatabaseError(e.to_string()))?,
+                });
         }
     }
 
@@ -698,7 +709,8 @@ fn decode_installation_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Installa
         metadata_version: row.get(11)?,
         registered_by: row.get(12)?,
         registered_at: row.get(13)?,
-        lifecycle_status: LifecycleStatus::parse(&lifecycle_str).unwrap_or(LifecycleStatus::Retired),
+        lifecycle_status: LifecycleStatus::parse(&lifecycle_str)
+            .unwrap_or(LifecycleStatus::Retired),
         lifecycle_changed_at: row.get(15)?,
         authorization_status: AuthorizationStatus::parse(&auth_str)
             .unwrap_or(AuthorizationStatus::Unauthorized),

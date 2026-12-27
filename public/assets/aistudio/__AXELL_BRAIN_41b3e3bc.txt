@@ -1,0 +1,2089 @@
+# AXELL BRAIN
+## Slice 1 — Deterministic Resource Registry
+### FINAL IMPLEMENTATION SPECIFICATION v1.0
+
+---
+
+# 1. MANDAT UTAMA
+
+Kamu bertindak sebagai Senior Rust Systems Engineer, Software Architect, Security Engineer, dan QA Engineer untuk membangun AXELL BRAIN.
+
+Spesifikasi ini merupakan hasil review arsitektur dan debat teknis mendalam antara beberapa AI dengan owner sebagai pengambil keputusan akhir.
+
+Arsitektur sudah ditetapkan.
+
+Tugasmu adalah mengimplementasikan, menguji, mendokumentasikan, dan menghasilkan source code yang benar-benar dapat digunakan.
+
+Jangan merancang ulang sistem tanpa alasan fundamental yang dapat dibuktikan.
+
+Jangan menambahkan fitur hanya karena menurutmu fitur tersebut menarik.
+
+Jangan membuat simulasi frontend yang berpura-pura menjadi backend yang berfungsi.
+
+Jangan menggunakan mock sebagai pengganti implementasi produksi.
+
+Jangan mengklaim pengujian berhasil apabila pengujian tersebut belum benar-benar dijalankan.
+
+---
+
+# 2. VISI JANGKA PANJANG
+
+AXELL BRAIN adalah Universal Intelligent System Manager yang berjalan di atas Windows.
+
+Dalam pengembangan jangka panjang, BRAIN akan menjadi pusat pengelolaan:
+
+- Aplikasi.
+- Agent AI.
+- Tools.
+- Runtime.
+- Dependencies.
+- Environment.
+- Configuration.
+- Cache.
+- Storage.
+- Memory.
+- Skills.
+- Rules.
+- Workflows.
+- Knowledge.
+- Permissions.
+- System maintenance.
+- Resource provisioning.
+- AI-assisted administration.
+
+Namun, seluruh visi tersebut bukan scope implementasi saat ini.
+
+Slice 1 hanya membuktikan fondasi Resource Registry dan Deterministic Resolver.
+
+Jangan mencoba membangun keseluruhan visi dalam satu implementasi.
+
+---
+
+# 3. PRINSIP PERMANEN
+
+Prinsip berikut tidak boleh digeser pada tahap pengembangan selanjutnya:
+
+**Agent tidak mengelola infrastruktur. Agent mengajukan kebutuhan. BRAIN yang mengelola infrastruktur.**
+
+**Centralized management, selective physical centralization.**
+
+BRAIN tidak harus memindahkan seluruh aplikasi dan tools ke dalam direktori miliknya.
+
+Resource yang sudah terpasang secara benar boleh tetap berada di lokasi aslinya.
+
+Pembagian otoritas:
+
+- Agent menyatakan kebutuhan pekerjaan.
+- Owner menentukan batas keamanan, izin, dan biaya.
+- BRAIN menentukan pilihan berdasarkan aturan deterministik.
+- AI hanya boleh memberikan analisis dan usulan pada tahap pengembangan mendatang.
+
+AI tidak boleh menjadi pengambil keputusan dalam jalur resolusi atau keamanan.
+
+Deterministik bukan berarti selalu benar.
+
+Registry mencatat klaim dan bukti, bukan kebenaran absolut.
+
+BRAIN tidak boleh menyembunyikan ketidakpastian, konflik, atau keterbatasan bukti.
+
+---
+
+# 4. TARGET SLICE 1
+
+Bangun alur nyata berikut:
+
+1. Owner mendaftarkan tool yang sudah tersedia.
+2. BRAIN mencatat identitas, lokasi, klaim versi, dan baseline hash.
+3. Owner memberikan otorisasi penggunaan.
+4. Owner mendaftarkan agent dan memberikan permission.
+5. Agent mengajukan kebutuhan resource.
+6. BRAIN memvalidasi autentikasi dan permission.
+7. BRAIN mencari instalasi yang memenuhi persyaratan.
+8. BRAIN memeriksa integritas entrypoint.
+9. BRAIN memilih kandidat berdasarkan policy deterministik.
+10. BRAIN menyimpan keputusan dan audit.
+11. Agent menerima resolution decision.
+12. Agent menjalankan executable.
+13. Hasil integrasi dibuktikan melalui pengujian nyata.
+
+Slice 1 harus menghasilkan nilai praktis yang lebih besar daripada sekadar environment variable PATH.
+
+Nilai utama BRAIN adalah keputusan resolusi yang tercatat, dapat dijelaskan, dan dapat direproduksi berdasarkan input serta kondisi yang sama.
+
+---
+
+# 5. TARGET ENVIRONMENT
+
+Target produksi:
+
+- Windows 11 x64.
+- AMD Ryzen 5 5600GT.
+- RAM 16 GB.
+- NVIDIA GTX 1650 4 GB.
+- SSD sistem berkapasitas terbatas.
+- HDD D: sebagai penyimpanan utama BRAIN.
+
+Direktori produksi default:
+
+`D:\AXELL-BRAIN\`
+
+Gunakan konfigurasi root yang dapat diubah agar pengujian dapat berjalan di temporary directory.
+
+Jangan mengasumsikan drive D: tersedia di lingkungan build.
+
+Jangan melakukan perubahan terhadap komputer owner selama pengembangan atau pengujian sintetis.
+
+Jangan memindahkan aplikasi yang sudah terpasang.
+
+Jangan mengubah PATH global.
+
+Jangan mengubah registry Windows, driver, antivirus, firewall, atau proteksi sistem.
+
+---
+
+# 6. TEKNOLOGI TERKUNCI
+
+Gunakan:
+
+- Rust stable.
+- Tokio.
+- Axum.
+- rusqlite.
+- Serde.
+- serde_json.
+- SQLite.
+- SHA-256.
+- UUID v4.
+- Cryptographically secure random generator.
+- Windows native API melalui crate Windows yang sesuai.
+- Rust unit test dan integration test.
+
+Gunakan dependency minimal.
+
+Tidak boleh mengganti Rust dengan Node.js, Python, Electron, atau framework web sebagai core backend.
+
+Tidak boleh menggunakan:
+
+- Supabase.
+- Firebase.
+- PostgreSQL server.
+- Redis.
+- Docker.
+- WSL.
+- Cloud database.
+- Cloud authentication.
+- External AI API.
+- Local LLM.
+- Paid service.
+
+Core harus berjalan offline tanpa API key.
+
+Koneksi internet hanya boleh diperlukan untuk memperoleh dependency saat development/build, bukan untuk menjalankan core.
+
+---
+
+# 7. SCOPE YANG DILARANG
+
+Jangan mengimplementasikan:
+
+- Download tool otomatis.
+- Instalasi tool otomatis.
+- Dependency provisioning.
+- Uninstall resource.
+- Penghapusan resource.
+- Karantina filesystem.
+- Lease manager.
+- Session manager.
+- Lock manager generik.
+- Fencing token.
+- Transaction engine filesystem.
+- Watchdog khusus.
+- AI administrator.
+- AI advisor.
+- Dashboard.
+- Three.js visualization.
+- MCP server.
+- Universal memory.
+- Skill manager.
+- Knowledge graph.
+- Workflow engine.
+- Gaming mode.
+- Application adapters.
+- Reserved database tables.
+
+Tidak boleh membuat tabel kosong untuk kebutuhan masa depan.
+
+Fitur tersebut baru boleh dibangun setelah Slice 1 terbukti bekerja dan owner memberikan mandat berikutnya.
+
+---
+
+# 8. STRUKTUR DIREKTORI
+
+Gunakan struktur source code yang sederhana dan modular.
+
+```text
+AXELL-BRAIN/
+├── Cargo.toml
+├── Cargo.lock
+├── rust-toolchain.toml
+├── src/
+│   ├── main.rs
+│   ├── lib.rs
+│   ├── config/
+│   ├── database/
+│   ├── gateway/
+│   ├── authentication/
+│   ├── authorization/
+│   ├── registry/
+│   ├── resolver/
+│   ├── integrity/
+│   ├── audit/
+│   ├── platform/
+│   └── cli/
+├── migrations/
+│   └── 0001_initial.sql
+├── tests/
+│   ├── fixtures/
+│   ├── integration/
+│   └── windows/
+├── docs/
+├── scripts/
+├── .github/
+│   └── workflows/
+├── README.md
+├── SECURITY.md
+└── LICENSE
+```
+
+Struktur runtime default:
+
+```text
+D:\AXELL-BRAIN\
+├── bin\
+├── database\
+│   └── brain.sqlite3
+├── configs\
+├── logs\
+└── temp\
+```
+
+Jangan membuat direktori runtime yang belum digunakan.
+
+Source repository dan runtime data harus dipisahkan secara logis.
+
+---
+
+# 9. DATABASE ARCHITECTURE
+
+Database hanya memiliki tujuh application tables:
+
+1. agents
+2. resources
+3. resource_installations
+4. requests
+5. permissions
+6. audit_log
+7. schema_migrations
+
+Internal tables milik SQLite tidak dihitung sebagai application tables.
+
+Gunakan SQLite WAL.
+
+Konfigurasi writer:
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = FULL;
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+```
+
+Konfigurasi reader:
+
+```sql
+PRAGMA foreign_keys = ON;
+PRAGMA busy_timeout = 5000;
+PRAGMA query_only = ON;
+```
+
+Reader menggunakan koneksi read-only.
+
+PRAGMA yang bersifat connection-specific wajib diterapkan pada setiap koneksi yang relevan.
+
+Inisialisasi WAL dilakukan di luar transaksi migrasi.
+
+Seluruh mutasi database melalui Single Writer Actor pada dedicated blocking thread.
+
+Handler Axum dilarang menjalankan operasi blocking rusqlite secara langsung.
+
+Hashing file dan operasi filesystem blocking juga harus dijalankan di luar async executor thread.
+
+Gunakan bounded queue dan batas konkurensi yang terdokumentasi.
+
+Jangan menahan transaksi SQLite selama melakukan hashing file atau pemeriksaan filesystem yang lambat.
+
+---
+
+# 10. FINAL SQL SCHEMA
+
+Gunakan DDL berikut sebagai migration 0001.
+
+```sql
+CREATE TABLE schema_migrations (
+    version INTEGER PRIMARY KEY,
+    checksum BLOB NOT NULL
+        CHECK (length(checksum) = 32),
+    applied_at INTEGER NOT NULL
+);
+
+CREATE TABLE agents (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL
+        CHECK (role IN ('OWNER', 'AGENT')),
+    token_hash BLOB NOT NULL UNIQUE
+        CHECK (length(token_hash) = 32),
+    status TEXT NOT NULL
+        CHECK (status IN ('ACTIVE', 'DISABLED')),
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE resources (
+    id TEXT PRIMARY KEY NOT NULL,
+    type TEXT NOT NULL
+        CHECK (type IN ('runtime', 'tool')),
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (type, name)
+);
+
+CREATE TABLE resource_installations (
+    id TEXT PRIMARY KEY NOT NULL,
+
+    resource_id TEXT NOT NULL
+        REFERENCES resources(id)
+        ON DELETE RESTRICT,
+
+    claimed_version TEXT NOT NULL,
+
+    architecture TEXT NOT NULL
+        CHECK (
+            architecture IN (
+                'x86_64',
+                'x86',
+                'arm64',
+                'unknown'
+            )
+        ),
+
+    canonical_path TEXT NOT NULL,
+    path_key TEXT NOT NULL,
+
+    management_type TEXT NOT NULL
+        CHECK (
+            management_type IN (
+                'MANAGED',
+                'EXTERNAL'
+            )
+        ),
+
+    baseline_hash BLOB NOT NULL
+        CHECK (length(baseline_hash) = 32),
+
+    hash_scope TEXT NOT NULL
+        CHECK (hash_scope = 'ENTRYPOINT_ONLY'),
+
+    metadata_version TEXT,
+
+    registered_by TEXT NOT NULL
+        REFERENCES agents(id)
+        ON DELETE RESTRICT,
+
+    registered_at INTEGER NOT NULL,
+
+    lifecycle_status TEXT NOT NULL
+        CHECK (
+            lifecycle_status IN (
+                'CURRENT',
+                'SUPERSEDED',
+                'RETIRED'
+            )
+        ),
+
+    lifecycle_changed_at INTEGER NOT NULL,
+
+    authorization_status TEXT NOT NULL
+        CHECK (
+            authorization_status IN (
+                'UNAUTHORIZED',
+                'AUTHORIZED',
+                'REVOKED'
+            )
+        ),
+
+    superseded_by TEXT
+        REFERENCES resource_installations(id)
+        ON DELETE RESTRICT
+        DEFERRABLE INITIALLY DEFERRED,
+
+    CHECK (
+        (
+            lifecycle_status = 'SUPERSEDED'
+            AND superseded_by IS NOT NULL
+        )
+        OR
+        (
+            lifecycle_status <> 'SUPERSEDED'
+            AND superseded_by IS NULL
+        )
+    ),
+
+    CHECK (
+        superseded_by IS NULL
+        OR superseded_by <> id
+    )
+);
+
+CREATE UNIQUE INDEX ux_current_installation_path
+ON resource_installations(path_key)
+WHERE lifecycle_status = 'CURRENT';
+
+CREATE INDEX ix_installations_resource
+ON resource_installations(
+    resource_id,
+    lifecycle_status,
+    authorization_status
+);
+
+CREATE TABLE permissions (
+    id TEXT PRIMARY KEY NOT NULL,
+
+    agent_id TEXT NOT NULL
+        REFERENCES agents(id)
+        ON DELETE RESTRICT,
+
+    capability TEXT NOT NULL
+        CHECK (
+            capability IN (
+                'resource.resolve',
+                'resource.register',
+                'resource.authorize',
+                'audit.read',
+                'agent.manage'
+            )
+        ),
+
+    scope TEXT NOT NULL,
+
+    effect TEXT NOT NULL
+        CHECK (effect IN ('ALLOW', 'DENY')),
+
+    created_at INTEGER NOT NULL,
+
+    UNIQUE (agent_id, capability, scope)
+);
+
+CREATE TABLE requests (
+    id TEXT PRIMARY KEY NOT NULL,
+
+    agent_id TEXT NOT NULL
+        REFERENCES agents(id)
+        ON DELETE RESTRICT,
+
+    idempotency_key TEXT NOT NULL,
+
+    payload_hash BLOB NOT NULL
+        CHECK (length(payload_hash) = 32),
+
+    payload TEXT NOT NULL
+        CHECK (json_valid(payload)),
+
+    decision TEXT NOT NULL
+        CHECK (
+            decision IN (
+                'RESOLVED',
+                'DENIED',
+                'AMBIGUOUS_RESOURCE',
+                'NO_COMPATIBLE_VERSION',
+                'RESOURCE_UNAVAILABLE',
+                'INTEGRITY_UNVERIFIED',
+                'CONSTRAINT_CONFLICT',
+                'INVALID_CONSTRAINT',
+                'UNSUPPORTED_CONSTRAINT'
+            )
+        ),
+
+    installation_id TEXT
+        REFERENCES resource_installations(id)
+        ON DELETE RESTRICT,
+
+    decision_snapshot TEXT NOT NULL
+        CHECK (json_valid(decision_snapshot)),
+
+    policy_version INTEGER NOT NULL,
+
+    policy_hash BLOB NOT NULL
+        CHECK (length(policy_hash) = 32),
+
+    checked_at INTEGER,
+
+    created_at INTEGER NOT NULL,
+
+    UNIQUE (agent_id, idempotency_key),
+
+    CHECK (
+        (
+            decision = 'RESOLVED'
+            AND installation_id IS NOT NULL
+            AND checked_at IS NOT NULL
+        )
+        OR
+        (
+            decision <> 'RESOLVED'
+            AND installation_id IS NULL
+            AND checked_at IS NULL
+        )
+    )
+);
+
+CREATE TABLE audit_log (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+
+    actor_id TEXT
+        REFERENCES agents(id)
+        ON DELETE RESTRICT,
+
+    action TEXT NOT NULL,
+
+    payload TEXT NOT NULL
+        CHECK (json_valid(payload)),
+
+    prev_hash BLOB NOT NULL
+        CHECK (length(prev_hash) = 32),
+
+    hash BLOB NOT NULL UNIQUE
+        CHECK (length(hash) = 32),
+
+    created_at INTEGER NOT NULL
+);
+
+CREATE TRIGGER audit_no_update
+BEFORE UPDATE ON audit_log
+BEGIN
+    SELECT RAISE(
+        ABORT,
+        'audit_log is append-only'
+    );
+END;
+
+CREATE TRIGGER audit_no_delete
+BEFORE DELETE ON audit_log
+BEGIN
+    SELECT RAISE(
+        ABORT,
+        'audit_log is append-only'
+    );
+END;
+
+CREATE TRIGGER requests_no_update
+BEFORE UPDATE ON requests
+BEGIN
+    SELECT RAISE(
+        ABORT,
+        'completed requests are immutable'
+    );
+END;
+
+CREATE TRIGGER requests_no_delete
+BEFORE DELETE ON requests
+BEGIN
+    SELECT RAISE(
+        ABORT,
+        'completed requests are immutable'
+    );
+END;
+```
+
+Gunakan UUID v4 yang divalidasi pada application layer.
+
+Timestamp menggunakan UTC Unix milliseconds.
+
+SHA-256 disimpan sebagai BLOB 32 byte dan direpresentasikan sebagai lowercase hexadecimal 64 karakter pada JSON.
+
+Validasi tipe dan panjang data pada application layer.
+
+Jangan mengandalkan SQLite type affinity sebagai satu-satunya validasi.
+
+Migration runner harus menyimpan checksum migration dan menolak migration yang sudah diterapkan tetapi isinya berubah.
+
+Migration dan pencatatan schema_migrations harus atomik.
+
+Jangan menggunakan destructive migration.
+
+---
+
+# 11. MODEL IDENTITAS RESOURCE
+
+Bedakan secara konseptual:
+
+- Resource identity.
+- Software version.
+- Installation identity.
+- Baseline evidence.
+
+Contoh:
+
+- Resource: Python.
+- Claimed version: 3.12.10.
+- Installation: executable tertentu di lokasi tertentu.
+- Baseline evidence: SHA-256 entrypoint saat registrasi.
+
+Jangan menganggap dua instalasi dengan versi sama merupakan artefak yang sama.
+
+Jangan menganggap dua instalasi dengan hash entrypoint sama memiliki seluruh dependency yang identik.
+
+Jangan menggunakan constraint:
+
+```sql
+UNIQUE(resource_id, claimed_version)
+```
+
+Satu path hanya boleh memiliki satu record CURRENT.
+
+Record historis boleh memiliki path yang sama.
+
+Lifecycle:
+
+- CURRENT
+- SUPERSEDED
+- RETIRED
+
+Authorization:
+
+- UNAUTHORIZED
+- AUTHORIZED
+- REVOKED
+
+Integrity observation:
+
+- MATCH
+- MISMATCH
+- MISSING
+- UNREADABLE
+- UNCHECKED
+
+Integrity observation tidak menjadi status permanen instalasi.
+
+Catat hasil pemeriksaan pada decision snapshot dan audit yang relevan.
+
+---
+
+# 12. REGISTRASI DAN PENGGANTIAN RESOURCE
+
+Registrasi hanya dilakukan owner.
+
+Registrasi tidak otomatis memberikan otorisasi.
+
+Instalasi baru selalu dimulai dengan:
+
+- lifecycle_status: CURRENT
+- authorization_status: UNAUTHORIZED
+
+Registrasi harus memeriksa:
+
+- Path absolut.
+- File tersedia.
+- File dapat dibaca.
+- Path berada dalam bentuk yang didukung.
+- PE architecture jika executable Windows.
+- Metadata versi pasif jika tersedia.
+- SHA-256 entrypoint.
+
+Jangan menjalankan executable untuk melakukan registrasi.
+
+Jangan melakukan execution probe pada Slice 1.
+
+Jika metadata versi tersedia dan secara bermakna bertentangan dengan claimed_version, catat konflik dan jangan resolusikan instalasi tersebut.
+
+Jangan menganggap format metadata yang tidak dapat dibandingkan sebagai konflik yang telah terbukti.
+
+Laporkan keterbatasan pemeriksaan secara eksplisit.
+
+Jika owner mendaftarkan ulang path yang sama dengan baseline berbeda:
+
+1. Buat ID instalasi pengganti.
+2. Ubah record lama menjadi SUPERSEDED.
+3. Isi superseded_by.
+4. Simpan record baru sebagai CURRENT dan UNAUTHORIZED.
+5. Simpan audit perubahan.
+
+Seluruh perubahan database tersebut dilakukan dalam satu transaksi SQLite.
+
+Gunakan deferred foreign key sesuai DDL untuk menjaga konsistensi referensi dan partial unique index.
+
+Jangan mewariskan otorisasi.
+
+Jangan mengubah baseline record lama.
+
+Jangan menghapus riwayat.
+
+Registrasi ulang yang identik tidak boleh menghasilkan record CURRENT ganda.
+
+Perubahan identitas yang diklaim atau baseline harus diperlakukan sebagai perubahan historis yang eksplisit.
+
+---
+
+# 13. PATH HANDLING WINDOWS
+
+Path merupakan bagian dari identitas instalasi.
+
+Jangan menggunakan lowercase string secara membabi buta sebagai canonical identity.
+
+Gunakan Windows native path resolution dan file metadata yang sesuai.
+
+Tolak bentuk path yang belum didukung dengan aman, termasuk:
+
+- Relative path.
+- Path traversal yang tidak dapat dinormalisasi secara aman.
+- Unsupported device path.
+- UNC/network path pada Slice 1.
+- Junction dan reparse point yang tidak dapat diverifikasi.
+- Alternate data stream.
+- Path dengan identitas ambigu.
+
+Tangani case-insensitive path sesuai karakteristik filesystem Windows yang didukung.
+
+Deteksi alias path yang dapat menyebabkan registrasi ganda sejauh didukung oleh pemeriksaan identitas file Windows.
+
+Jika case-sensitive directory atau hard-link alias tidak dapat ditangani secara konsisten, tolak registrasinya dan dokumentasikan batas dukungan.
+
+Jangan mengklaim perlindungan filesystem menyeluruh.
+
+BRAIN tidak melakukan mutasi terhadap executable yang didaftarkan.
+
+---
+
+# 14. TRUST MODEL DAN INTEGRITY
+
+Owner merupakan sumber otoritas administratif, bukan bukti bahwa executable bebas malware.
+
+BRAIN harus membedakan:
+
+- Identity claim.
+- Provenance.
+- Integrity.
+- Functionality.
+- Authorization.
+
+Minimum evidence Slice 1:
+
+- Claimed resource identity.
+- Claimed version.
+- Registered_by.
+- Registered_at.
+- Canonical path.
+- Passive PE architecture.
+- Passive metadata version jika tersedia.
+- Baseline SHA-256.
+- Hash scope.
+- Authorization status.
+
+Hash scope selalu:
+
+`ENTRYPOINT_ONLY`
+
+Hash yang cocok hanya membuktikan bahwa byte entrypoint yang diperiksa cocok dengan baseline.
+
+Hash tersebut tidak membuktikan:
+
+- Executable bebas malware.
+- DLL aman.
+- Seluruh instalasi tidak berubah.
+- Library kompatibel.
+- Konfigurasi benar.
+- Executable pasti dapat dijalankan.
+
+BRAIN menggunakan model Trust On First Use dengan otorisasi eksplisit owner.
+
+Authenticode, full installation manifest, dan sandboxed execution tidak menjadi acceptance gate Slice 1.
+
+Jangan mengimplementasikan antivirus atau malware scanner.
+
+Jangan menggunakan status gabungan VERIFIED yang menyembunyikan keterbatasan bukti.
+
+---
+
+# 15. AUTHENTICATION
+
+Setiap agent memiliki token acak minimal 256-bit dari cryptographically secure random generator.
+
+Database hanya menyimpan SHA-256 token.
+
+Token mentah tidak boleh muncul dalam:
+
+- Database.
+- Application log.
+- Audit payload.
+- HTTP response.
+- Error message.
+- Crash diagnostic yang dikendalikan aplikasi.
+
+Token mentah hanya boleh ditampilkan sekali melalui owner CLI ketika token diterbitkan.
+
+Jangan menyimpan token mentah ke file secara otomatis.
+
+Gunakan perbandingan hash yang sesuai untuk autentikasi.
+
+Agent dengan status DISABLED harus ditolak meskipun token benar.
+
+Owner dapat melakukan:
+
+- Register agent.
+- Issue token.
+- Rotate token.
+- Disable agent.
+- Grant permission.
+- Revoke permission.
+
+Tidak ada registrasi agent publik melalui HTTP.
+
+Bootstrap owner harus dilakukan secara eksplisit melalui CLI lokal.
+
+Jangan membuat default password atau token tetap.
+
+Bootstrap tidak boleh membuat owner kedua secara diam-diam.
+
+CLI administratif harus menggunakan mekanisme autentikasi owner setelah bootstrap.
+
+Saat daemon aktif, CLI administratif harus menggunakan jalur mutasi yang terkoordinasi dengan daemon. Jangan membuka writer independen.
+
+Jika operasi administratif hanya tersedia secara offline, wajib memastikan daemon berhenti dan mutex dimiliki sebelum melakukan perubahan database.
+
+Dokumentasikan bahwa keamanan ini bersifat cooperative pada satu komputer dan tidak melindungi terhadap administrator Windows yang bermaksud memodifikasi sistem secara langsung.
+
+---
+
+# 16. PERMISSION ENGINE
+
+Gunakan default DENY.
+
+Capability:
+
+- resource.resolve
+- resource.register
+- resource.authorize
+- audit.read
+- agent.manage
+
+Scope:
+
+- `*`
+- `runtime:python`
+- `tool:ffmpeg`
+- Resource identity lain dengan format `type:name`.
+
+Jangan menggunakan resource name saja sebagai scope.
+
+Aturan:
+
+1. Agent harus ACTIVE.
+2. Capability harus valid.
+3. Permission yang sesuai harus tersedia.
+4. DENY yang cocok mengalahkan ALLOW.
+5. Resource yang tidak boleh diketahui agent tidak boleh muncul dalam hasil pencarian atau error.
+6. Registrasi, otorisasi, pencabutan, dan audit administratif hanya untuk OWNER.
+7. Role OWNER tidak boleh diperoleh melalui input request agent.
+8. Perubahan permission harus dicatat di audit.
+
+Permission BRAIN mengatur layanan BRAIN, bukan kontrol eksekusi Windows.
+
+BRAIN tidak dapat menghapus pengetahuan agent tentang path yang pernah diterimanya.
+
+---
+
+# 17. DETERMINISTIC POLICY ENGINE
+
+Policy awal bersifat compiled-in.
+
+Tidak ada tabel policies.
+
+Setiap policy memiliki:
+
+- policy_version.
+- policy_hash.
+
+Policy hash harus dihitung dari representasi policy kanonis yang terdokumentasi.
+
+Jangan menggunakan AI dalam policy evaluation.
+
+Jangan menggunakan probabilitas atau weighted scoring.
+
+Jangan mengizinkan preference mengalahkan hard constraint atau owner policy.
+
+Policy version dan hash wajib dicatat dalam keputusan historis.
+
+---
+
+# 18. VERSION CONSTRAINT
+
+Gunakan parser versi yang benar.
+
+Jangan membandingkan versi sebagai string.
+
+Contoh:
+
+- 3.12.10 lebih tinggi daripada 3.12.4.
+- 3.13.0 tidak memenuhi `>=3.12,<3.13`.
+- Prerelease hanya eligible apabila constraint mengizinkannya secara eksplisit.
+
+Untuk Slice 1, dukung format versi numerik mayor, minor, patch dan prerelease yang dapat diproses secara deterministik.
+
+Normalisasi versi parsial secara terdokumentasi.
+
+Dukung operator:
+
+- `=`
+- `>`
+- `>=`
+- `<`
+- `<=`
+- Kombinasi AND yang dipisahkan koma.
+
+Jika format atau operator belum didukung, kembalikan UNSUPPORTED_CONSTRAINT.
+
+Jika format rusak, kembalikan INVALID_CONSTRAINT.
+
+Jika persyaratan tidak mungkin dipenuhi karena bertentangan secara logis, kembalikan CONSTRAINT_CONFLICT.
+
+Jangan diam-diam mengubah constraint.
+
+Jangan mengklaim dukungan penuh PEP 440 atau seluruh SemVer jika implementasi hanya mendukung subset.
+
+---
+
+# 19. DETERMINISTIC RESOLVER
+
+Resolver memiliki dua tahap.
+
+## Tahap A — Eligibility
+
+Kandidat harus memenuhi:
+
+1. Permission agent.
+2. Owner policy.
+3. Resource identity.
+4. Hard version constraint.
+5. Architecture constraint.
+6. Capability constraint.
+7. Lifecycle CURRENT.
+8. Authorization AUTHORIZED.
+9. Tidak memiliki konflik metadata yang terdeteksi.
+10. File tersedia dan dapat dibaca.
+11. Baseline hash MATCH.
+
+Capability Slice 1 yang didukung adalah execute untuk resource executable yang terdaftar.
+
+Capability lain menghasilkan UNSUPPORTED_CONSTRAINT.
+
+Jangan mengklaim bahwa capability execute telah membuktikan functionality executable.
+
+## Tahap B — Ranking
+
+Gunakan lexicographic ordering.
+
+Urutan:
+
+1. Explicit installation_id jika diberikan sebagai hard constraint.
+2. Preference yang dideklarasikan dan didukung.
+3. Stable release di atas prerelease yang eligible.
+4. Versi kompatibel tertinggi.
+5. MANAGED di atas EXTERNAL sebagai default tie preference.
+
+Preference awal yang didukung:
+
+- managed_first
+- external_first
+
+Preference tidak boleh bertentangan dengan policy owner.
+
+Preference yang tidak didukung harus ditolak, bukan diabaikan diam-diam.
+
+Exact version merupakan hard constraint, bukan alasan untuk melanggar eligibility.
+
+## Ambiguity
+
+Jika lebih dari satu instalasi berbeda memiliki ranking tertinggi yang setara:
+
+Kembalikan AMBIGUOUS_RESOURCE.
+
+Aturan ini berlaku meskipun baseline hash kedua instalasi sama.
+
+UUID hanya boleh digunakan untuk mengurutkan tampilan kandidat.
+
+UUID tidak boleh menentukan artefak yang akan dieksekusi.
+
+Agent dapat menyelesaikan ambiguitas melalui request baru dengan installation_id eksplisit.
+
+Instalasi eksplisit tetap wajib memenuhi seluruh policy dan hard constraint.
+
+---
+
+# 20. DETERMINISM DAN CONCURRENCY
+
+Jaminan determinisme:
+
+Input kanonis yang sama, policy yang sama, registry snapshot yang sama, serta bukti pemeriksaan yang sama harus menghasilkan keputusan yang sama.
+
+Jangan menjanjikan bahwa request baru selalu memilih instalasi yang sama ketika registry berubah.
+
+Decision snapshot harus mencatat input dan fakta yang diperlukan untuk menjelaskan keputusan historis.
+
+Jangan menggunakan urutan query SQLite yang tidak eksplisit sebagai ranking.
+
+Jangan menggunakan timestamp acak, UUID, atau aktivitas agent lain sebagai pemilihan artefak.
+
+Jika registry atau permission berubah selama pemeriksaan file berlangsung, lakukan validasi ulang terhadap fakta database yang digunakan sebelum commit keputusan.
+
+Jika kondisi berubah, ulangi resolusi secara terbatas atau kembalikan kegagalan yang sesuai.
+
+Jangan menyimpan RESOLVED berdasarkan authorization yang sudah dicabut sebelum keputusan di-commit.
+
+Concurrent request dengan idempotency key yang sama tidak boleh menghasilkan dua keputusan historis.
+
+Gunakan koordinasi dalam proses dan unique constraint database untuk menjamin satu keputusan final.
+
+Jangan membangun generic lock manager untuk kebutuhan ini.
+
+---
+
+# 21. HTTP GATEWAY
+
+Bind hanya:
+
+`127.0.0.1`
+
+Port harus configurable.
+
+Jangan bind ke:
+
+- 0.0.0.0
+- Public IP
+- IPv6 wildcard
+
+Jangan menyediakan remote access.
+
+Jangan mengaktifkan permissive CORS.
+
+Semua endpoint kecuali health membutuhkan Bearer token.
+
+Batasi ukuran request body, panjang string, jumlah constraint, dan concurrency.
+
+Gunakan request timeout yang terdokumentasi.
+
+Jangan mengekspos stack trace internal.
+
+Gunakan API version `/api/v1`.
+
+---
+
+# 22. API ENDPOINT
+
+Implementasikan:
+
+| Method | Endpoint | Authorization |
+|---|---|---|
+| GET | /health | Public |
+| POST | /api/v1/resolve | resource.resolve |
+| GET | /api/v1/requests/{id} | Request owner atau OWNER |
+| GET | /api/v1/resources | resource.resolve |
+| POST | /api/v1/installations | OWNER + resource.register |
+| POST | /api/v1/installations/{id}/authorize | OWNER + resource.authorize |
+| POST | /api/v1/installations/{id}/revoke | OWNER + resource.authorize |
+| GET | /api/v1/audit | OWNER + audit.read |
+
+Resource listing hanya boleh menampilkan resource dan instalasi yang boleh diketahui agent.
+
+Audit endpoint harus memiliki pagination dan batas ukuran hasil.
+
+Jangan menambahkan endpoint agent registration publik.
+
+Health response ketika sistem siap:
+
+```json
+{
+  "status": "ok"
+}
+```
+
+Health tidak boleh mengekspos:
+
+- Path.
+- Token.
+- Database location.
+- Agent count.
+- Resource count.
+- Software version.
+- Internal error detail.
+
+Jangan melaporkan ok sebelum startup validation selesai.
+
+---
+
+# 23. RESOLUTION REQUEST
+
+Contoh request:
+
+```json
+{
+  "protocol_version": "1.0",
+  "idempotency_key": "kilo-task-001-python",
+  "resource": {
+    "type": "runtime",
+    "name": "python"
+  },
+  "constraints": {
+    "version": ">=3.12,<3.13",
+    "architecture": "x86_64",
+    "capability": "execute"
+  },
+  "preferences": [
+    "managed_first"
+  ],
+  "reason": "Menjalankan script analisis"
+}
+```
+
+Constraints boleh memiliki installation_id opsional.
+
+Installation_id merupakan hard constraint.
+
+Reason merupakan informasi audit, bukan instruksi yang dapat mengubah policy.
+
+Jangan menjalankan isi reason sebagai command.
+
+Jangan mengirim reason ke AI.
+
+Gunakan strict schema validation.
+
+Tolak unknown field yang dapat menyebabkan perbedaan interpretasi kontrak.
+
+---
+
+# 24. RESOLUTION RESPONSE
+
+Gunakan istilah RESOLVED.
+
+Jangan menggunakan READY.
+
+Contoh struktur respons sukses:
+
+```json
+{
+  "request_id": "UUID",
+  "decision": "RESOLVED",
+  "replayed": false,
+  "installation_id": "UUID",
+  "path": "D:\\tools\\python312\\python.exe",
+  "claimed_version": "3.12.10",
+  "architecture": "x86_64",
+  "checked_at": 1798329600000,
+  "evidence": {
+    "algorithm": "SHA-256",
+    "hash_scope": "ENTRYPOINT_ONLY",
+    "baseline_source": "OWNER_REGISTRATION",
+    "baseline_hash": "64-character hexadecimal SHA-256",
+    "observed_hash": "64-character hexadecimal SHA-256",
+    "baseline_result": "MATCH"
+  },
+  "policy_version": 1,
+  "policy_hash": "64-character hexadecimal SHA-256",
+  "selection_reason": "Highest-ranked eligible stable installation"
+}
+```
+
+Nilai dalam contoh tersebut hanya ilustrasi kontrak.
+
+Implementasi wajib menghasilkan UUID, timestamp, hash, path, dan alasan yang nyata.
+
+Jangan hardcode nilai contoh.
+
+Decision snapshot menyimpan bukti asli, alasan pemilihan, dan fakta kandidat yang relevan.
+
+Jangan menyimpan raw token.
+
+Respons hanya boleh menampilkan informasi yang diizinkan untuk agent tersebut.
+
+---
+
+# 25. SEMANTIK RESOLUTION DECISION
+
+BRAIN tidak memberikan executable secara fisik.
+
+BRAIN tidak memberikan kontrol akses eksekusi Windows.
+
+BRAIN memberikan keputusan resolusi yang terikat pada waktu pemeriksaan.
+
+RESOLVED berarti:
+
+Pada saat pemeriksaan, berdasarkan bukti dan policy yang berlaku, instalasi tersebut memenuhi persyaratan resolusi.
+
+RESOLVED bukan jaminan bahwa executable:
+
+- Aman selamanya.
+- Tidak akan berubah.
+- Pasti berfungsi.
+- Bebas malware.
+
+Satu resolusi per tugas agent.
+
+Agent dapat menggunakan path beberapa kali dalam satu tugas.
+
+Agent bertanggung jawab meminta resolusi baru ketika memulai tugas baru atau ketika resource bermasalah.
+
+Tidak ada TTL.
+
+Tidak ada session.
+
+Tidak ada lease.
+
+Tidak ada enforcement terhadap agent yang mengabaikan kontrak.
+
+Dokumentasikan TOCTOU:
+
+File dapat berubah setelah diperiksa dan sebelum agent menjalankannya.
+
+Agent dapat memeriksa ulang observed_hash sebelum eksekusi untuk mempersempit jendela risiko.
+
+Pemeriksaan tersebut tidak menghilangkan seluruh risiko TOCTOU.
+
+---
+
+# 26. IDEMPOTENCY
+
+Gunakan:
+
+```sql
+UNIQUE(agent_id, idempotency_key)
+```
+
+Payload hash dihitung dari representasi JSON kanonis request.
+
+Gunakan algoritma canonicalization yang terdokumentasi, konsisten, dan diuji dengan test vectors.
+
+Tolak duplicate JSON keys.
+
+Jangan bergantung pada urutan property JSON.
+
+Jangan mengurutkan array preference karena urutan preference memiliki makna.
+
+Perilaku:
+
+- Key sama dan payload sama: replay keputusan historis.
+- Key sama dan payload berbeda: IDEMPOTENCY_CONFLICT.
+- Request baru: idempotency key baru.
+
+Completed request tidak boleh diubah.
+
+Replay tidak melakukan hashing file ulang.
+
+Replay tidak menjalankan resolver ulang.
+
+Replay tidak memperbarui checked_at.
+
+Replay wajib memvalidasi autentikasi dan permission administratif saat ini.
+
+Jika instalasi tidak lagi CURRENT atau AUTHORIZED, jangan menerbitkan ulang path sebagai resource yang tersedia.
+
+Contoh:
+
+```json
+{
+  "request_id": "UUID",
+  "replayed": true,
+  "historical_decision": "RESOLVED",
+  "current_eligibility": "DENIED",
+  "reason": "AUTHORIZATION_REVOKED"
+}
+```
+
+Tanpa path atau detail lain yang sekarang dilarang.
+
+Jika masih diizinkan, replay dapat mengembalikan bukti historis dengan checked_at asli.
+
+Current eligibility hanya menunjukkan kondisi administratif saat ini.
+
+Current eligibility tidak membuktikan integritas file terbaru.
+
+Dokumentasikan kontrak ini sebagai:
+
+**Idempotent decision recording with current authorization revalidation on replay.**
+
+Jangan mengklaim replay selalu menghasilkan response body identik.
+
+---
+
+# 27. ERROR HANDLING
+
+Gunakan domain error code berikut:
+
+- AUTH_REQUIRED
+- INVALID_TOKEN
+- PERMISSION_DENIED
+- INVALID_REQUEST
+- VERSION_UNSUPPORTED
+- IDEMPOTENCY_CONFLICT
+- AMBIGUOUS_RESOURCE
+- NO_COMPATIBLE_VERSION
+- RESOURCE_UNAVAILABLE
+- INTEGRITY_UNVERIFIED
+- CONSTRAINT_CONFLICT
+- INVALID_CONSTRAINT
+- UNSUPPORTED_CONSTRAINT
+
+Gunakan HTTP status yang sesuai.
+
+Contoh:
+
+- 400 untuk malformed request atau invalid constraint.
+- 401 untuk autentikasi gagal.
+- 403 untuk permission ditolak.
+- 404 untuk resource yang tidak tersedia bagi agent.
+- 409 untuk idempotency conflict atau ambiguity.
+- 422 untuk constraint valid secara sintaks tetapi tidak dapat dipenuhi, jika sesuai kontrak.
+- 500 untuk internal failure.
+- 503 untuk layanan belum siap atau sementara tidak tersedia.
+
+Infrastructure failure boleh menggunakan HTTP status standar dengan pesan generik tanpa menambah domain decision enum.
+
+Jangan memaksakan database failure menjadi NO_COMPATIBLE_VERSION.
+
+Jangan mengungkapkan keberadaan resource yang tidak boleh diketahui agent.
+
+Owner dapat memperoleh diagnostik lebih lengkap melalui jalur administratif yang sah.
+
+---
+
+# 28. AUDIT HASH CHAIN
+
+Audit harus append-only melalui API dan operasi aplikasi normal.
+
+Audit menggunakan SHA-256 hash chain.
+
+Genesis prev_hash:
+
+32 byte bernilai nol.
+
+Hash setiap record harus mencakup representasi kanonis:
+
+- Sequence.
+- Actor identity atau null.
+- Action.
+- Payload.
+- Previous hash.
+- Created_at.
+
+Gunakan domain separation dan encoding yang terdokumentasi agar tidak ada ambiguitas penggabungan field.
+
+Gunakan serialisasi kanonis yang sama saat membuat dan memverifikasi record.
+
+Audit mencatat minimal:
+
+- Owner bootstrap.
+- Agent registration.
+- Token issuance tanpa token mentah.
+- Token rotation tanpa token mentah.
+- Agent disable.
+- Permission grant.
+- Permission revoke.
+- Resource registration.
+- Installation supersession.
+- Authorization.
+- Revocation.
+- Resolution decision.
+- Replay yang ditolak karena perubahan otorisasi.
+- Integrity mismatch.
+- Startup integrity failure jika penyimpanan audit masih dapat dipercaya.
+
+Mutasi database dan audit terkait harus berada dalam satu transaksi SQLite.
+
+Jika audit gagal disimpan, perubahan state terkait harus rollback.
+
+Request final dan audit keputusan harus commit bersama.
+
+Jangan menggunakan INSERT OR REPLACE terhadap audit_log.
+
+Jangan menggunakan hard delete untuk menyelesaikan konflik.
+
+Trigger bukan perlindungan terhadap administrator yang dapat menghapus trigger atau menulis ulang database.
+
+Hash chain dapat mendeteksi manipulasi yang tidak disertai rekonstruksi rantai yang valid.
+
+Hash chain lokal saja tidak menjamin deteksi penghapusan seluruh suffix atau penulisan ulang seluruh rantai oleh pihak yang memiliki kontrol penuh terhadap database.
+
+External trusted checkpoint tidak termasuk Slice 1.
+
+Dokumentasikan keterbatasan tersebut secara eksplisit.
+
+---
+
+# 29. SINGLE INSTANCE DAN STARTUP
+
+Gunakan Windows named mutex untuk memastikan satu instance mengelola database produksi yang sama.
+
+Identitas mutex harus berasal dari identitas database/root yang telah dinormalisasi.
+
+Jangan menggunakan nama mutex acak setiap startup.
+
+Instance kedua harus berhenti dengan pesan yang jelas.
+
+Administrative offline CLI harus menghormati mutex yang sama.
+
+Startup sequence:
+
+1. Resolve konfigurasi root.
+2. Acquire single-instance mutex.
+3. Buka database.
+4. Terapkan connection PRAGMA.
+5. Jalankan database integrity check.
+6. Verifikasi schema migration.
+7. Terapkan migration yang sah jika diperlukan.
+8. Verifikasi foreign key consistency.
+9. Verifikasi audit hash chain.
+10. Inisialisasi Single Writer Actor.
+11. Inisialisasi reader.
+12. Mulai HTTP gateway.
+
+Jika database atau audit integrity gagal:
+
+- Jangan mulai gateway operasional.
+- Jangan melakukan destructive recovery.
+- Jangan menghapus database.
+- Jangan reset audit.
+- Jangan membuat database pengganti secara diam-diam.
+- Berikan diagnostik lokal.
+- Exit dengan status gagal yang jelas.
+
+Tidak ada watchdog khusus.
+
+Tidak ada filesystem transaction recovery engine.
+
+Restart normal harus mempertahankan semua data yang sudah commit.
+
+---
+
+# 30. OWNER CLI
+
+Sediakan CLI yang benar-benar berfungsi.
+
+Command minimal:
+
+```text
+axell-brain init
+axell-brain serve
+axell-brain status
+
+axell-brain agent register
+axell-brain agent rotate-token
+axell-brain agent disable
+
+axell-brain permission grant
+axell-brain permission revoke
+
+axell-brain resource register
+axell-brain resource list
+axell-brain resource authorize
+axell-brain resource revoke
+
+axell-brain resolve
+axell-brain audit verify
+```
+
+Nama flag dan argumen harus didokumentasikan.
+
+Jangan meminta owner memasukkan token melalui argumen command line yang mudah terlihat di process listing.
+
+Gunakan input aman atau mekanisme lokal yang terdokumentasi.
+
+CLI resolve harus dapat digunakan oleh agent dengan token yang sesuai.
+
+CLI status tidak boleh mengekspos secret.
+
+Tidak boleh ada default admin credential.
+
+---
+
+# 31. ACCEPTANCE TEST
+
+Semua test harus memiliki:
+
+- Test ID.
+- Precondition.
+- Action.
+- Expected result.
+- Actual result.
+- Test environment.
+- Status.
+
+Status yang diperbolehkan:
+
+- PASS
+- FAIL
+- BLOCKED
+- NOT TESTED
+
+Jangan menyatakan PASS berdasarkan inspeksi source code saja.
+
+Gunakan temporary directory dan isolated test database.
+
+Jangan menggunakan executable produksi owner untuk pengujian destruktif.
+
+## A. Authentication and permission
+
+AUTH-001: Request tanpa token menghasilkan AUTH_REQUIRED.
+
+AUTH-002: Token salah menghasilkan INVALID_TOKEN.
+
+AUTH-003: Token agent aktif dapat digunakan sesuai permission.
+
+AUTH-004: Agent DISABLED ditolak meskipun token benar.
+
+AUTH-005: Agent tanpa resource.resolve ditolak.
+
+AUTH-006: Default DENY berlaku.
+
+AUTH-007: DENY yang cocok mengalahkan ALLOW.
+
+AUTH-008: Agent biasa tidak dapat membaca audit.
+
+AUTH-009: Agent biasa tidak dapat melakukan registrasi, otorisasi, atau pencabutan.
+
+AUTH-010: Token mentah tidak tersimpan di database, log, audit, atau HTTP response.
+
+AUTH-011: Token lama tidak dapat digunakan setelah rotation.
+
+## B. Registry and lifecycle
+
+REG-001: Owner dapat mendaftarkan executable yang tersedia.
+
+REG-002: Instalasi baru berstatus UNAUTHORIZED.
+
+REG-003: UNAUTHORIZED tidak dapat terpilih resolver.
+
+REG-004: Owner dapat memberikan otorisasi.
+
+REG-005: Revocation mencegah resolusi baru.
+
+REG-006: Dua instalasi dengan claimed_version sama dapat terdaftar.
+
+REG-007: Dua record CURRENT pada path_key sama ditolak.
+
+REG-008: Penggantian baseline menghasilkan record baru dan record lama SUPERSEDED.
+
+REG-009: Otorisasi lama tidak diwariskan.
+
+REG-010: Request historis tetap menunjuk instalasi lama.
+
+REG-011: Registrasi ulang identik tidak membuat record CURRENT ganda.
+
+REG-012: Baseline historis tidak berubah.
+
+## C. Integrity and path
+
+INT-001: Baseline hash cocok menghasilkan MATCH.
+
+INT-002: Perubahan entrypoint menyebabkan resolusi ditolak.
+
+INT-003: File hilang ditangani tanpa crash.
+
+INT-004: File tidak terbaca ditangani tanpa crash.
+
+INT-005: Konflik metadata versi yang terbukti mencegah resolusi.
+
+INT-006: Metadata yang tidak tersedia dilaporkan secara jujur.
+
+INT-007: Architecture diperiksa secara pasif.
+
+INT-008: Path traversal dan bentuk path yang tidak didukung ditolak.
+
+INT-009: Unsupported junction/reparse point ditolak.
+
+INT-010: Alias path Windows tidak menghasilkan dua record CURRENT yang tidak disengaja.
+
+INT-011: Registrasi tidak menjalankan executable.
+
+INT-012: Respons sukses menyatakan ENTRYPOINT_ONLY dan menyertakan baseline serta observed hash.
+
+## D. Deterministic resolver
+
+RES-001: Constraint `>=3.12,<3.13` memilih versi stabil kompatibel tertinggi.
+
+RES-002: Versi 3.12.10 dibandingkan secara benar terhadap 3.12.4.
+
+RES-003: Versi 3.13.0 tidak memenuhi constraint tersebut.
+
+RES-004: Architecture yang salah tidak eligible.
+
+RES-005: Prerelease tidak eligible kecuali diizinkan secara eksplisit.
+
+RES-006: Stable mengalahkan prerelease eligible sesuai ranking.
+
+RES-007: Preference yang didukung diterapkan secara deterministik.
+
+RES-008: Preference tidak mengalahkan hard constraint.
+
+RES-009: Dua kandidat terbaik dengan hash berbeda menghasilkan AMBIGUOUS_RESOURCE.
+
+RES-010: Dua kandidat terbaik dengan hash sama juga menghasilkan AMBIGUOUS_RESOURCE.
+
+RES-011: Explicit installation_id menyelesaikan ambiguitas jika eligible.
+
+RES-012: Explicit installation_id tidak melewati permission atau authorization.
+
+RES-013: Constraint bertentangan menghasilkan CONSTRAINT_CONFLICT.
+
+RES-014: Constraint rusak menghasilkan INVALID_CONSTRAINT.
+
+RES-015: Format tidak didukung menghasilkan UNSUPPORTED_CONSTRAINT.
+
+RES-016: Kandidat terlarang tidak bocor melalui error atau listing.
+
+RES-017: Urutan insert database yang berbeda tidak mengubah hasil ranking yang semestinya.
+
+RES-018: Decision snapshot menyimpan selection_reason, policy version, policy hash, dan bukti asli.
+
+## E. Idempotency
+
+IDEM-001: Key sama dan payload identik menghasilkan satu keputusan historis.
+
+IDEM-002: Urutan property JSON berbeda tidak mengubah canonical payload hash.
+
+IDEM-003: Key sama dan payload berbeda menghasilkan IDEMPOTENCY_CONFLICT.
+
+IDEM-004: Replay tidak memperbarui checked_at.
+
+IDEM-005: Replay tidak memeriksa ulang hash file.
+
+IDEM-006: Replay setelah revocation tidak mengembalikan path.
+
+IDEM-007: Replay setelah permission dicabut tidak membocorkan informasi terlarang.
+
+IDEM-008: Replay setelah supersession tidak memberikan instalasi lama sebagai resource yang masih tersedia.
+
+IDEM-009: Concurrent duplicate request menghasilkan satu record final.
+
+## F. Database and audit
+
+DB-001: Database memiliki tepat tujuh application tables.
+
+DB-002: Foreign key constraint aktif pada koneksi yang relevan.
+
+DB-003: Reader tidak dapat melakukan mutasi.
+
+DB-004: Migration dapat diterapkan pada database baru.
+
+DB-005: Migration checksum mismatch menyebabkan startup ditolak.
+
+DB-006: Mutasi administratif dan audit commit bersama.
+
+DB-007: Kegagalan audit menyebabkan mutasi terkait rollback.
+
+DB-008: Request decision dan audit commit bersama.
+
+DB-009: Concurrent request tidak merusak audit chain.
+
+DB-010: Completed request tidak dapat diubah melalui SQL biasa.
+
+AUD-001: UPDATE audit_log ditolak trigger.
+
+AUD-002: DELETE audit_log ditolak trigger.
+
+AUD-003: Hash chain valid dapat diverifikasi.
+
+AUD-004: Manipulasi satu record tanpa memperbarui rantai menyebabkan verifikasi gagal.
+
+AUD-005: Startup menolak audit chain yang rusak.
+
+AUD-006: Audit tidak mengandung raw token.
+
+AUD-007: Audit mencatat perubahan permission dan lifecycle.
+
+## G. Runtime and platform
+
+RUN-001: Core berjalan tanpa internet.
+
+RUN-002: Core berjalan tanpa AI API key.
+
+RUN-003: Gateway hanya bind ke 127.0.0.1.
+
+RUN-004: Health hanya menampilkan status minimal.
+
+RUN-005: Health tidak melaporkan ok sebelum startup selesai.
+
+RUN-006: Dua daemon tidak dapat mengelola database yang sama secara bersamaan.
+
+RUN-007: Restart mempertahankan registry dan request historis.
+
+RUN-008: Database rusak tidak dihapus atau diganti otomatis.
+
+RUN-009: Revocation yang terjadi sebelum commit keputusan tidak menghasilkan RESOLVED berdasarkan izin lama.
+
+RUN-010: Native Windows x64 executable dapat dibangun.
+
+RUN-011: Native Windows x64 executable dapat dijalankan pada lingkungan Windows yang tersedia.
+
+RUN-012: Owner CLI bekerja dengan database yang sama secara terkoordinasi.
+
+## H. Real Kilo integration
+
+KILO-001: Owner mendaftarkan Python atau tool nyata yang sudah tersedia.
+
+KILO-002: Owner mengotorisasi instalasi tersebut.
+
+KILO-003: Kilo memiliki identitas agent dan permission yang sesuai.
+
+KILO-004: Kilo mengirim request nyata melalui HTTP API atau CLI BRAIN.
+
+KILO-005: BRAIN menghasilkan RESOLVED berdasarkan pemeriksaan nyata.
+
+KILO-006: Kilo menerima path dan evidence nyata.
+
+KILO-007: Kilo menjalankan executable yang diberikan dan menghasilkan output yang dapat diperiksa.
+
+KILO-008: Request dan keputusan tersebut dapat ditemukan dalam audit BRAIN.
+
+KILO-009: Setelah owner mencabut otorisasi, request baru dari Kilo ditolak.
+
+KILO-010: Replay request lama setelah pencabutan tidak menerbitkan ulang path.
+
+Jangan mengganti Kilo dengan mock client lalu mengklaim Kilo integration PASS.
+
+Jika Kilo tidak tersedia di lingkungan pengembangan, gunakan integration test client untuk menguji API dan tandai KILO-001 sampai KILO-010 sebagai BLOCKED atau NOT TESTED sesuai keadaan.
+
+Sediakan instruksi yang dapat digunakan owner untuk menjalankan integrasi Kilo pada Windows.
+
+---
+
+# 32. QUALITY GATES
+
+Jalankan:
+
+```text
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --locked
+cargo build --release --locked
+```
+
+Jika ada kegagalan:
+
+1. Identifikasi root cause.
+2. Perbaiki implementasi.
+3. Jalankan ulang test terkait.
+4. Jalankan ulang seluruh quality gates.
+
+Jangan menonaktifkan test agar terlihat hijau.
+
+Jangan menghapus assertion yang valid.
+
+Jangan menggunakan blanket allow terhadap warning tanpa alasan yang terdokumentasi.
+
+Jangan mengganti implementasi nyata dengan mock demi meluluskan test.
+
+---
+
+# 33. GOOGLE AI STUDIO DEVELOPMENT RULES
+
+Google AI Studio digunakan sebagai lingkungan pengembangan source code.
+
+Google AI Studio bukan hosting wajib AXELL BRAIN.
+
+Aplikasi produksi harus independen dan berjalan secara lokal.
+
+Jika lingkungan Google AI Studio tidak mendukung Rust compiler atau native Windows API:
+
+- Tetap hasilkan source code Rust lengkap.
+- Jangan mengganti stack.
+- Jangan membuat frontend simulasi sebagai pengganti.
+- Jalankan pengujian yang memang tersedia.
+- Tandai pengujian yang tidak tersedia secara jujur.
+- Siapkan GitHub Actions untuk build dan test Windows.
+
+Jangan mengklaim Windows native test PASS berdasarkan Linux test.
+
+Jangan mengklaim executable telah dibuat jika file executable belum benar-benar dihasilkan.
+
+---
+
+# 34. GITHUB ACTIONS
+
+Sediakan workflow build dan test menggunakan Windows runner x64 yang tersedia.
+
+Workflow wajib:
+
+1. Checkout source.
+2. Setup Rust stable.
+3. Gunakan Cargo.lock.
+4. Jalankan formatting check.
+5. Jalankan Clippy.
+6. Jalankan seluruh test yang kompatibel dengan Windows runner.
+7. Build release native Windows x64.
+8. Hasilkan SHA256SUMS.
+9. Upload artifact.
+
+Gunakan action resmi atau sumber tepercaya dengan versi yang dipin secara eksplisit.
+
+Jangan mengandalkan action tidak dikenal.
+
+Jangan menambahkan secret atau paid service.
+
+Workflow harus dapat dijalankan secara manual.
+
+Hindari trigger yang menyebabkan build berulang tanpa kebutuhan.
+
+Biaya tambahan yang diizinkan: Rp0.
+
+Jangan mengubah paket GitHub, metode pembayaran, atau pengaturan billing.
+
+Jika kuota gratis tidak tersedia, hentikan build dan laporkan BLOCKED.
+
+Jangan mengklaim workflow dapat menjamin batas biaya tanpa pengaturan billing yang benar pada akun GitHub.
+
+---
+
+# 35. OUTPUT DAN DISTRIBUSI
+
+Deliverable wajib:
+
+```text
+AXELL-BRAIN-Source.zip
+```
+
+Source archive harus mencakup:
+
+- Source Rust lengkap.
+- Cargo.toml.
+- Cargo.lock yang benar-benar dihasilkan oleh Cargo.
+- Migration SQL.
+- Semua test.
+- GitHub Actions workflow.
+- README.
+- Security documentation.
+- API documentation.
+- Acceptance test report.
+- Windows integration instructions.
+
+Jika native build benar-benar berhasil, hasilkan:
+
+```text
+axell-brain.exe
+AXELL-BRAIN-Windows-x64.zip
+SHA256SUMS.txt
+```
+
+Portable archive cukup untuk Slice 1.
+
+Tidak perlu membuat installer Windows, background service installer, atau GUI.
+
+Jangan membuat file EXE palsu.
+
+Jangan membuat ZIP yang hanya berisi placeholder.
+
+Jangan menyertakan token, secret, database produksi, atau data pribadi.
+
+---
+
+# 36. DOKUMENTASI WAJIB
+
+Buat:
+
+- README.md
+- SECURITY.md
+- docs/ARCHITECTURE.md
+- docs/API.md
+- docs/DATABASE.md
+- docs/POLICY.md
+- docs/ACCEPTANCE-TESTS.md
+- docs/TEST-REPORT.md
+- docs/WINDOWS-BUILD.md
+- docs/KILO-INTEGRATION.md
+- docs/LIMITATIONS.md
+- docs/NEXT-SLICE-BACKLOG.md
+
+Dokumentasi harus sesuai implementasi nyata.
+
+LIMITATIONS.md wajib menjelaskan:
+
+- Cooperative resource registry.
+- Tidak ada OS-level execution enforcement.
+- Owner trust dan TOFU.
+- ENTRYPOINT_ONLY.
+- Risiko malware sebelum baseline.
+- Risiko dependency yang tidak diperiksa.
+- TOCTOU.
+- Batas dukungan path Windows.
+- Batas dukungan version constraint.
+- Keterbatasan audit hash chain lokal.
+- Tidak adanya lease, TTL, dan session.
+- Keterbatasan integrasi Kilo yang belum diuji.
+
+Backlog hanya berupa dokumentasi.
+
+Jangan mengimplementasikan backlog.
+
+---
+
+# 37. URUTAN IMPLEMENTASI
+
+Kerjakan dalam urutan berikut:
+
+1. Rust workspace dan configuration.
+2. Database migration.
+3. Single Writer Actor.
+4. Audit hash chain.
+5. Owner bootstrap dan authentication.
+6. Permission engine.
+7. Resource registration.
+8. Passive integrity inspection.
+9. Installation authorization dan supersession.
+10. Version constraint parser.
+11. Deterministic resolver.
+12. Decision snapshot dan idempotency.
+13. HTTP gateway.
+14. Owner CLI.
+15. Windows single-instance enforcement.
+16. Automated acceptance tests.
+17. Windows build workflow.
+18. Dokumentasi.
+19. Source packaging.
+20. Real integration verification jika lingkungan mendukung.
+
+Jangan mengerjakan Slice 2.
+
+Jangan memulai dashboard.
+
+Jangan memulai AI integration.
+
+---
+
+# 38. FINAL REPORT
+
+Setelah implementasi, berikan laporan:
+
+## Implementation summary
+
+Jelaskan apa yang benar-benar dibuat.
+
+## Database verification
+
+- Jumlah application tables.
+- Migration version.
+- Schema verification.
+- Foreign key verification.
+
+## Quality gates
+
+- Formatting.
+- Clippy.
+- Rust tests.
+- Release build.
+
+## Acceptance test results
+
+Untuk setiap kategori:
+
+- Total.
+- PASS.
+- FAIL.
+- BLOCKED.
+- NOT TESTED.
+
+## Native Windows verification
+
+Bedakan:
+
+- Source tersedia.
+- Windows build berhasil.
+- Executable tersedia.
+- Native runtime diuji.
+- Windows-specific behavior diuji.
+
+## Kilo integration
+
+Laporkan apakah integrasi nyata telah dilakukan.
+
+Jangan menyamakan synthetic API test dengan Kilo integration.
+
+## Security limitations
+
+Laporkan batas jaminan dan risiko residual.
+
+## Deliverables
+
+Daftar file yang benar-benar tersedia, ukuran, dan checksum jika dapat dihitung.
+
+## Final status
+
+Gunakan salah satu:
+
+- IMPLEMENTATION COMPLETE — ACCEPTANCE PASSED
+- IMPLEMENTATION COMPLETE — VERIFICATION PENDING
+- IMPLEMENTATION INCOMPLETE
+- BLOCKED
+
+Status ACCEPTANCE PASSED hanya boleh digunakan apabila seluruh acceptance test wajib, termasuk pengujian Windows dan Kilo nyata, telah benar-benar lulus.
+
+Jika belum, gunakan VERIFICATION PENDING atau status lain yang sesuai.
+
+---
+
+# 39. DEFINITION OF DONE
+
+Slice 1 selesai apabila:
+
+- Core Rust benar-benar berfungsi.
+- Database tepat tujuh application tables.
+- Owner dapat mendaftarkan resource.
+- Registrasi dan otorisasi terpisah.
+- Agent dapat mengajukan kebutuhan.
+- Resolver bekerja deterministik.
+- Integrity evidence benar-benar diperiksa.
+- Ambiguitas tidak disembunyikan.
+- Idempotency dan replay bekerja sesuai kontrak.
+- Audit hash chain berfungsi.
+- Seluruh quality gates lulus.
+- Native Windows build dan runtime diverifikasi.
+- Kilo benar-benar dapat menggunakan BRAIN.
+- Semua acceptance test wajib lulus.
+- Tidak ada fitur di luar scope.
+
+Jika lingkungan tidak memungkinkan seluruh verifikasi, selesaikan implementasi yang dapat dilakukan dan laporkan batasnya.
+
+Jangan berpura-pura bahwa proyek telah selesai sepenuhnya.
+
+---
+
+# 40. INSTRUKSI EKSEKUSI TERAKHIR
+
+Mulai implementasi sekarang.
+
+Jangan hanya membalas dengan rencana.
+
+Jangan hanya memberikan contoh kode.
+
+Buat seluruh source code yang diperlukan.
+
+Gunakan keputusan arsitektur dalam dokumen ini.
+
+Jika menemukan masalah implementasi biasa, selesaikan secara teknis tanpa memperluas scope.
+
+Jika menemukan kontradiksi fundamental yang tidak dapat diselesaikan tanpa mengubah kontrak, laporkan blocker secara spesifik dan minta keputusan owner.
+
+Jangan mengarang keputusan arsitektur baru.
+
+Jangan meminta persetujuan berulang untuk setiap pekerjaan yang sudah jelas diizinkan dalam spesifikasi.
+
+Prioritaskan correctness, keamanan proporsional, kesederhanaan, reproducibility, dan pengujian nyata.
+
+AXELL BRAIN harus menjadi sistem yang benar-benar berguna, bukan monumen arsitektur.
+
+**BUILD SLICE 1. VERIFY IT. STOP.**

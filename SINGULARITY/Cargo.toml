@@ -1,0 +1,55 @@
+[package]
+name = "singularity"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "SINGULARITY — Universal System Manager (Slice 1: Deterministic Resource Registry)"
+license = "Apache-2.0"
+
+[lib]
+name = "singularity"
+path = "src/lib.rs"
+
+[[bin]]
+name = "singularity"
+path = "src/main.rs"
+
+[[test]]
+name = "slice1_acceptance"
+path = "tests/integration/slice1_acceptance.rs"
+
+[[test]]
+name = "windows_native"
+path = "tests/windows/windows_native.rs"
+
+[dependencies]
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio"] }
+clap = { version = "4.5", features = ["derive"] }
+getrandom = "0.2"
+hex = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+subtle = "2.6"
+tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util", "io-std"] }
+uuid = { version = "1.11", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3.13"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = false

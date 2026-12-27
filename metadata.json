@@ -1,0 +1,6 @@
+{
+  "name": "AXELL BRAIN — Slice 1 Source Deliverable",
+  "description": "Static source package index and checksum download sheet for AXELL BRAIN Slice 1 (offline Rust deterministic resource registry for Windows 11).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

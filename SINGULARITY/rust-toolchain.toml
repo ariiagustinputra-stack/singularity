@@ -1,0 +1,7 @@
+# Pinned build toolchain for reproducible CI builds (PROVISIONAL — verification pending).
+# Minimum supported Rust version (MSRV) in Cargo.toml remains `rust-version = "1.80"`.
+# Rust 1.84.1 (2025-01-30) is explicitly pinned so builds do not drift with moving `stable`.
+[toolchain]
+channel = "1.84.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

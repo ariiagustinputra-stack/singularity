@@ -1,0 +1,87 @@
+name: SINGULARITY Bootstrap Cargo.lock
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: singularity-bootstrap-lockfile-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-lockfile:
+    name: Generate Real Cargo.lock (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup pinned Rust toolchain from rust-toolchain.toml
+        run: |
+          if (-not (Test-Path "rust-toolchain.toml")) {
+            Write-Error "rust-toolchain.toml is missing."
+            exit 1
+          }
+          $match = Select-String -Path "rust-toolchain.toml" -Pattern '^\s*channel\s*=\s*"([^"]+)"'
+          if (-not $match) {
+            Write-Error "Could not parse pinned channel from rust-toolchain.toml."
+            exit 1
+          }
+          $channel = $match.Matches[0].Groups[1].Value
+          if ($channel -eq "stable" -or $channel -eq "beta" -or $channel -eq "nightly") {
+            Write-Error "Moving Rust channel '$channel' is forbidden; pin an explicit version in rust-toolchain.toml."
+            exit 1
+          }
+          Write-Host "Installing pinned Rust toolchain: $channel"
+          rustup toolchain install $channel --profile minimal --component rustfmt,clippy
+          rustup default $channel
+          rustc --version
+          cargo --version
+
+      - name: Refuse to overwrite an existing Cargo.lock
+        run: |
+          if (Test-Path "Cargo.lock") {
+            Write-Error "Cargo.lock already exists in repository. Refusing to regenerate silently."
+            exit 1
+          }
+
+      - name: Generate Cargo.lock using Cargo and verify checksum
+        run: |
+          cargo generate-lockfile
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "Cargo.lock")) {
+            Write-Error "cargo generate-lockfile failed."
+            exit 1
+          }
+          $size = (Get-Item "Cargo.lock").Length
+          if ($size -eq 0) {
+            Write-Error "Generated Cargo.lock is empty."
+            exit 1
+          }
+          $hash = (Get-FileHash -Algorithm SHA256 "Cargo.lock").Hash.ToLower()
+          "$hash  Cargo.lock" | Out-File -FilePath "Cargo.lock.sha256" -Encoding ascii -NoNewline
+          "`n" | Out-File -FilePath "Cargo.lock.sha256" -Append -Encoding ascii -NoNewline
+          # Re-read and verify checksum file matches.
+          $line = (Get-Content "Cargo.lock.sha256" -Raw).Trim()
+          $parts = $line -split '\s+', 2
+          $recheck = (Get-FileHash -Algorithm SHA256 "Cargo.lock").Hash.ToLower()
+          if ($parts[0] -ne $recheck) {
+            Write-Error "Cargo.lock checksum verification failed."
+            exit 1
+          }
+          Write-Host "Generated Cargo.lock ($size bytes), SHA-256: $hash"
+
+      - name: Upload bootstrap Cargo.lock artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: singularity-bootstrap-lockfile
+          path: |
+            Cargo.lock
+            Cargo.lock.sha256
+          if-no-files-found: error

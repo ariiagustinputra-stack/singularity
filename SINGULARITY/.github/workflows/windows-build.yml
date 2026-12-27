@@ -1,0 +1,433 @@
+name: SINGULARITY Windows x64 Verify & Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: singularity-windows-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows-x64:
+    name: Verify & Build Release (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Require committed Cargo.lock (strict reproducible build gate)
+        id: lockfile
+        run: |
+          if (-not (Test-Path "Cargo.lock")) {
+            Write-Error "Cargo.lock is missing. Run bootstrap-lockfile.yml first, verify Cargo.lock.sha256, commit Cargo.lock, then re-run this workflow."
+            exit 1
+          }
+          $lockHash = (Get-FileHash -Algorithm SHA256 "Cargo.lock").Hash.ToLower()
+          "lock_sha256=$lockHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          New-Item -ItemType Directory -Force -Path dist, logs, staging | Out-Null
+          Write-Host "Using committed Cargo.lock SHA-256: $lockHash"
+
+      - name: Setup pinned Rust toolchain from rust-toolchain.toml
+        id: toolchain
+        run: |
+          if (-not (Test-Path "rust-toolchain.toml")) {
+            Write-Error "rust-toolchain.toml is missing."
+            exit 1
+          }
+          $match = Select-String -Path "rust-toolchain.toml" -Pattern '^\s*channel\s*=\s*"([^"]+)"'
+          if (-not $match) {
+            Write-Error "Could not parse pinned channel from rust-toolchain.toml."
+            exit 1
+          }
+          $channel = $match.Matches[0].Groups[1].Value
+          if ($channel -eq "stable" -or $channel -eq "beta" -or $channel -eq "nightly") {
+            Write-Error "Moving Rust channel '$channel' is forbidden; pin an explicit version in rust-toolchain.toml."
+            exit 1
+          }
+          rustup toolchain install $channel --profile minimal --component rustfmt,clippy
+          rustup default $channel
+          $rustv = (rustc --version).Trim()
+          $cargov = (cargo --version).Trim()
+          $target = (rustc -vV | Select-String '^host:\s+').Line.Replace('host:', '').Trim()
+          "pinned_channel=$channel" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "rustc_version=$rustv" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "cargo_version=$cargov" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "target_arch=$target" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Pinned: $channel | $rustv | $cargov | host=$target"
+
+      - name: Quality Gate 1 — cargo fmt
+        run: |
+          cargo fmt --all -- --check 2>&1 | Tee-Object -FilePath logs\fmt-output.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Quality Gate 2 — cargo clippy (--locked)
+        run: |
+          cargo clippy --locked --all-targets --all-features -- -D warnings 2>&1 | Tee-Object -FilePath logs\clippy-output.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Quality Gate 3 — AUD-07 Mandatory test target discovery & execution (--locked)
+        id: tests
+        run: |
+          function Get-TestSummaryCounts {
+            param([string]$LogPath)
+            $passed = 0; $failed = 0; $ignored = 0
+            $summaryLines = Select-String -Path $LogPath -Pattern 'test result: (?:ok|FAILED)\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored;'
+            foreach ($m in $summaryLines) {
+              $passed  += [int]$m.Matches[0].Groups[1].Value
+              $failed  += [int]$m.Matches[0].Groups[2].Value
+              $ignored += [int]$m.Matches[0].Groups[3].Value
+            }
+            return @{
+              Passed   = $passed
+              Failed   = $failed
+              Ignored  = $ignored
+              Executed = ($passed + $failed)
+              Found    = (@($summaryLines).Count -gt 0)
+            }
+          }
+
+          # --- 1. Mandatory target discovery (explicit per target) ---
+          $libList = cargo test --locked --lib -- --list 2>&1
+          $libList | Out-File -FilePath logs\discovery-lib.txt -Encoding utf8
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Discovery failed for target 'lib'."
+            exit $LASTEXITCODE
+          }
+          $libDiscovered = @($libList | Select-String -Pattern ': test$').Count
+
+          $accList = cargo test --locked --test slice1_acceptance -- --list 2>&1
+          $accList | Out-File -FilePath logs\discovery-slice1_acceptance.txt -Encoding utf8
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Mandatory test target 'slice1_acceptance' failed discovery."
+            exit $LASTEXITCODE
+          }
+          $accDiscovered = @($accList | Select-String -Pattern ': test$').Count
+          if ($accDiscovered -eq 0) {
+            Write-Error "AUD-07 GATE FAILED: Mandatory test target 'slice1_acceptance' discovered 0 tests!"
+            exit 1
+          }
+
+          $winList = cargo test --locked --test windows_native -- --list 2>&1
+          $winList | Out-File -FilePath logs\discovery-windows_native.txt -Encoding utf8
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Mandatory test target 'windows_native' failed discovery."
+            exit $LASTEXITCODE
+          }
+          $winDiscovered = @($winList | Select-String -Pattern ': test$').Count
+          if ($winDiscovered -eq 0) {
+            Write-Error "AUD-07 GATE FAILED: Mandatory test target 'windows_native' discovered 0 tests!"
+            exit 1
+          }
+
+          Write-Host "Discovery counts: lib=$libDiscovered, slice1_acceptance=$accDiscovered, windows_native=$winDiscovered"
+
+          # --- 2. Explicit execution of every target ---
+          cargo test --locked --lib 2>&1 | Tee-Object -FilePath logs\test-lib.txt
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Target 'lib' failed execution."
+            exit $LASTEXITCODE
+          }
+          $libStats = Get-TestSummaryCounts -LogPath logs\test-lib.txt
+
+          cargo test --locked --test slice1_acceptance 2>&1 | Tee-Object -FilePath logs\test-slice1_acceptance.txt
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "AUD-07 GATE FAILED: Mandatory target 'slice1_acceptance' failed execution."
+            exit $LASTEXITCODE
+          }
+          $accStats = Get-TestSummaryCounts -LogPath logs\test-slice1_acceptance.txt
+          if (-not $accStats.Found -or $accStats.Executed -eq 0 -or $accStats.Passed -eq 0 -or $accStats.Failed -gt 0) {
+            Write-Error "AUD-07 GATE FAILED: 'slice1_acceptance' did not produce valid passing test execution (passed=$($accStats.Passed), failed=$($accStats.Failed), ignored=$($accStats.Ignored))."
+            exit 1
+          }
+
+          cargo test --locked --test windows_native 2>&1 | Tee-Object -FilePath logs\test-windows_native.txt
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "AUD-07 GATE FAILED: Mandatory target 'windows_native' failed execution."
+            exit $LASTEXITCODE
+          }
+          $winStats = Get-TestSummaryCounts -LogPath logs\test-windows_native.txt
+          if (-not $winStats.Found -or $winStats.Executed -eq 0 -or $winStats.Passed -eq 0 -or $winStats.Failed -gt 0) {
+            Write-Error "AUD-07 GATE FAILED: 'windows_native' did not produce valid passing test execution (passed=$($winStats.Passed), failed=$($winStats.Failed), ignored=$($winStats.Ignored))."
+            exit 1
+          }
+
+          # Combine discovery + execution outputs into logs\TEST-OUTPUT.txt
+          @(
+            "=== TARGET DISCOVERY: lib ($libDiscovered) ==="
+            (Get-Content logs\discovery-lib.txt)
+            ""
+            "=== TARGET DISCOVERY: slice1_acceptance ($accDiscovered) ==="
+            (Get-Content logs\discovery-slice1_acceptance.txt)
+            ""
+            "=== TARGET DISCOVERY: windows_native ($winDiscovered) ==="
+            (Get-Content logs\discovery-windows_native.txt)
+            ""
+            "=== TARGET EXECUTION: lib ==="
+            (Get-Content logs\test-lib.txt)
+            ""
+            "=== TARGET EXECUTION: slice1_acceptance ==="
+            (Get-Content logs\test-slice1_acceptance.txt)
+            ""
+            "=== TARGET EXECUTION: windows_native ==="
+            (Get-Content logs\test-windows_native.txt)
+          ) | Out-File -FilePath logs\TEST-OUTPUT.txt -Encoding utf8
+
+          $totalDiscovered = $libDiscovered + $accDiscovered + $winDiscovered
+          $totalPassed = $libStats.Passed + $accStats.Passed + $winStats.Passed
+          $totalFailed = $libStats.Failed + $accStats.Failed + $winStats.Failed
+          $totalIgnored = $libStats.Ignored + $accStats.Ignored + $winStats.Ignored
+          $totalExecuted = $libStats.Executed + $accStats.Executed + $winStats.Executed
+
+          if ($totalFailed -gt 0 -or $totalExecuted -eq 0) {
+            Write-Error "Aggregate test gate failed: executed=$totalExecuted, passed=$totalPassed, failed=$totalFailed."
+            exit 1
+          }
+          if ($accStats.Executed -lt $accDiscovered -and $accStats.Ignored -eq 0) {
+            Write-Error "AUD-07 GATE FAILED: 'slice1_acceptance' silently skipped tests (discovered=$accDiscovered, executed=$($accStats.Executed), ignored=$($accStats.Ignored))."
+            exit 1
+          }
+          if ($winStats.Executed -lt $winDiscovered -and $winStats.Ignored -eq 0) {
+            Write-Error "AUD-07 GATE FAILED: 'windows_native' silently skipped tests (discovered=$winDiscovered, executed=$($winStats.Executed), ignored=$($winStats.Ignored))."
+            exit 1
+          }
+
+          @(
+            "lib_discovered=$libDiscovered"
+            "lib_executed=$($libStats.Executed)"
+            "lib_passed=$($libStats.Passed)"
+            "lib_failed=$($libStats.Failed)"
+            "lib_ignored=$($libStats.Ignored)"
+            "acc_discovered=$accDiscovered"
+            "acc_executed=$($accStats.Executed)"
+            "acc_passed=$($accStats.Passed)"
+            "acc_failed=$($accStats.Failed)"
+            "acc_ignored=$($accStats.Ignored)"
+            "win_discovered=$winDiscovered"
+            "win_executed=$($winStats.Executed)"
+            "win_passed=$($winStats.Passed)"
+            "win_failed=$($winStats.Failed)"
+            "win_ignored=$($winStats.Ignored)"
+            "total_discovered=$totalDiscovered"
+            "total_executed=$totalExecuted"
+            "total_passed=$totalPassed"
+            "total_failed=$totalFailed"
+            "total_ignored=$totalIgnored"
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "ALL MANDATORY TARGETS PASSED: discovered=$totalDiscovered executed=$totalExecuted passed=$totalPassed failed=$totalFailed ignored=$totalIgnored"
+
+      - name: Quality Gate 4 — cargo build --release (--locked)
+        run: |
+          cargo build --release --locked 2>&1 | Tee-Object -FilePath logs\build-output.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "target\release\singularity.exe")) {
+            Write-Error "Expected binary target\release\singularity.exe not found."
+            exit 1
+          }
+
+      - name: Optional Check — Reproducible SQLite DDL verification (if python available)
+        id: sqlite_check
+        run: |
+          $py = Get-Command python -ErrorAction SilentlyContinue
+          if ($py) {
+            & $py.Source scripts\verify_sqlite.py 2>&1 | Tee-Object -FilePath logs\sqlite-verify.txt
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            "sqlite_result=PASS (15/15 DDL checks)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "python not found on runner; skipped" | Out-File -FilePath logs\sqlite-verify.txt -Encoding utf8
+            "sqlite_result=SKIPPED (python unavailable)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: AUD-08 — Finalize BUILD-REPORT.txt and actual CI TEST-REPORT.txt (BEFORE packaging & hashing)
+        run: |
+          $runnerInfo = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
+          $buildReportLines = @(
+            "SINGULARITY Windows x64 Build Report"
+            "===================================="
+            "Status: ALL QUALITY GATES PASSED"
+            "Pinned Toolchain: ${{ steps.toolchain.outputs.pinned_channel }} (provisional until CI validated)"
+            "rustc: ${{ steps.toolchain.outputs.rustc_version }}"
+            "cargo: ${{ steps.toolchain.outputs.cargo_version }}"
+            "Target Architecture: ${{ steps.toolchain.outputs.target_arch }}"
+            "Runner Environment: windows-latest ($runnerInfo)"
+            "Cargo.lock SHA-256: ${{ steps.lockfile.outputs.lock_sha256 }}"
+            "Git Commit SHA: ${{ github.sha }}"
+            "Discovered Tests: ${{ steps.tests.outputs.total_discovered }}"
+            "Executed Tests: ${{ steps.tests.outputs.total_executed }}"
+            "Passed Tests: ${{ steps.tests.outputs.total_passed }}"
+            "Failed Tests: ${{ steps.tests.outputs.total_failed }}"
+            "Ignored Tests: ${{ steps.tests.outputs.total_ignored }}"
+            "Mandatory Target slice1_acceptance: PASS (discovered=${{ steps.tests.outputs.acc_discovered }}, executed=${{ steps.tests.outputs.acc_executed }}, passed=${{ steps.tests.outputs.acc_passed }})"
+            "Mandatory Target windows_native: PASS (discovered=${{ steps.tests.outputs.win_discovered }}, executed=${{ steps.tests.outputs.win_executed }}, passed=${{ steps.tests.outputs.win_passed }})"
+            "SQLite DDL Check: ${{ steps.sqlite_check.outputs.sqlite_result }}"
+            "Quality Gate 1 (cargo fmt): PASS"
+            "Quality Gate 2 (cargo clippy --locked): PASS"
+            "Quality Gate 3 (cargo test --locked): PASS"
+            "Quality Gate 4 (cargo build --release --locked): PASS"
+            "Note: Toolchain and Cargo.lock pinning do NOT guarantee bit-for-bit binary reproducibility across rebuilds."
+          )
+          $buildReportLines | Out-File -FilePath "dist\BUILD-REPORT.txt" -Encoding utf8
+
+          # AUD-08: Generate TEST-REPORT.txt directly from ACTUAL CI execution results (never copy TEST-REPORT.md).
+          $testReportLines = @(
+            "SINGULARITY Windows x64 CI Test Report (Generated From Actual CI Execution)"
+            "============================================================================"
+            "Git Commit SHA: ${{ github.sha }}"
+            "Pinned Toolchain: ${{ steps.toolchain.outputs.pinned_channel }} (provisional)"
+            "rustc: ${{ steps.toolchain.outputs.rustc_version }}"
+            "cargo: ${{ steps.toolchain.outputs.cargo_version }}"
+            "Target Architecture: ${{ steps.toolchain.outputs.target_arch }}"
+            "Runner Environment: windows-latest ($runnerInfo)"
+            "Cargo.lock SHA-256: ${{ steps.lockfile.outputs.lock_sha256 }}"
+            ""
+            "Actual Quality Gate Results"
+            "---------------------------"
+            "Quality Gate 1 — cargo fmt --all -- --check: PASS"
+            "Quality Gate 2 — cargo clippy --locked --all-targets --all-features -- -D warnings: PASS"
+            "Quality Gate 3 — cargo test --locked (mandatory targets enforced): PASS"
+            "Quality Gate 4 — cargo build --release --locked: PASS"
+            "SQLite DDL Check (scripts/verify_sqlite.py): ${{ steps.sqlite_check.outputs.sqlite_result }}"
+            ""
+            "Test Targets Summary"
+            "--------------------"
+            "lib                | discovered=${{ steps.tests.outputs.lib_discovered }} | executed=${{ steps.tests.outputs.lib_executed }} | passed=${{ steps.tests.outputs.lib_passed }} | failed=${{ steps.tests.outputs.lib_failed }} | ignored=${{ steps.tests.outputs.lib_ignored }}"
+            "slice1_acceptance  | discovered=${{ steps.tests.outputs.acc_discovered }} | executed=${{ steps.tests.outputs.acc_executed }} | passed=${{ steps.tests.outputs.acc_passed }} | failed=${{ steps.tests.outputs.acc_failed }} | ignored=${{ steps.tests.outputs.acc_ignored }} (MANDATORY)"
+            "windows_native     | discovered=${{ steps.tests.outputs.win_discovered }} | executed=${{ steps.tests.outputs.win_executed }} | passed=${{ steps.tests.outputs.win_passed }} | failed=${{ steps.tests.outputs.win_failed }} | ignored=${{ steps.tests.outputs.win_ignored }} (MANDATORY)"
+            ""
+            "Aggregate Totals"
+            "----------------"
+            "Discovered Tests: ${{ steps.tests.outputs.total_discovered }}"
+            "Executed Tests:   ${{ steps.tests.outputs.total_executed }}"
+            "Passed Tests:     ${{ steps.tests.outputs.total_passed }}"
+            "Failed Tests:     ${{ steps.tests.outputs.total_failed }}"
+            "Ignored Tests:    ${{ steps.tests.outputs.total_ignored }}"
+            ""
+            "External Verification Status"
+            "----------------------------"
+            "Native Windows 11 runtime verification: PENDING (requires live Windows 11 host execution of singularity.exe)"
+            "Real Kilo Code integration (KILO-001..KILO-010): PENDING (requires live Kilo Code runtime on Windows 11)"
+            ""
+            "IMPORTANT: Passing cargo test in CI does NOT mark all 101 acceptance criteria as PASS."
+            "See repository TEST-REPORT.md for the pre-CI historical baseline and ACCEPTANCE-TESTS.md for the 101-item matrix."
+          )
+          $testReportLines | Out-File -FilePath "dist\TEST-REPORT.txt" -Encoding utf8
+
+          Copy-Item "logs\TEST-OUTPUT.txt" "dist\TEST-OUTPUT.txt" -Force
+          Copy-Item "target\release\singularity.exe" "dist\singularity.exe" -Force
+
+      - name: Prepare clean staging directory and create SINGULARITY-Windows-x64.zip
+        run: |
+          # Exclude SHA256SUMS.txt from staging so there is ZERO circular checksum dependency.
+          $includeItems = @(
+            "README.md", "SPEC.md", "AGENTS.md", "ARCHITECTURE.md", "SECURITY.md",
+            "PROGRESS.md", "HANDOVER.md", "CHANGELOG.md", "AUDIT-RESPONSE.md",
+            "ACCEPTANCE-TESTS.md", "TEST-REPORT.md", "BUILD-WINDOWS.md",
+            "KILO-INTEGRATION.md", "LICENSE", "migrations", "scripts"
+          )
+          Copy-Item "dist\singularity.exe" "staging\singularity.exe" -Force
+          Copy-Item "dist\BUILD-REPORT.txt" "staging\BUILD-REPORT.txt" -Force
+          Copy-Item "dist\TEST-REPORT.txt" "staging\TEST-REPORT.txt" -Force
+          Copy-Item "dist\TEST-OUTPUT.txt" "staging\TEST-OUTPUT.txt" -Force
+          foreach ($item in $includeItems) {
+            if (Test-Path $item) {
+              Copy-Item $item -Destination (Join-Path "staging" $item) -Recurse -Force
+            }
+          }
+          Compress-Archive -Path "staging\*" -DestinationPath "dist\SINGULARITY-Windows-x64.zip" -Force
+
+      - name: FIX-02 Gate — Verify internal and external reports & binary are byte-identical
+        run: |
+          $verifyDir = Join-Path $env:RUNNER_TEMP "singularity-zip-verify"
+          if (Test-Path $verifyDir) { Remove-Item $verifyDir -Recurse -Force }
+          Expand-Archive -Path "dist\SINGULARITY-Windows-x64.zip" -DestinationPath $verifyDir -Force
+
+          foreach ($fname in @("BUILD-REPORT.txt", "TEST-REPORT.txt", "TEST-OUTPUT.txt", "singularity.exe")) {
+            $internalPath = Join-Path $verifyDir $fname
+            $externalPath = Join-Path "dist" $fname
+            if (-not (Test-Path $internalPath)) {
+              Write-Error "Missing '$fname' inside SINGULARITY-Windows-x64.zip"
+              exit 1
+            }
+            $inHash = (Get-FileHash -Algorithm SHA256 $internalPath).Hash.ToLower()
+            $exHash = (Get-FileHash -Algorithm SHA256 $externalPath).Hash.ToLower()
+            Write-Host "$fname internal=$inHash external=$exHash"
+            if ($inHash -ne $exHash) {
+              Write-Error "Byte-for-byte mismatch for '$fname' between internal ZIP copy and external dist copy!"
+              exit 1
+            }
+          }
+          Remove-Item $verifyDir -Recurse -Force
+
+      - name: FIX-01 Gate — Compute and re-verify final SHA256SUMS.txt (no mutations after this)
+        run: |
+          # Note: SHA256SUMS.txt NEVER includes its own checksum and is NOT placed inside the ZIP.
+          $artifactNames = @(
+            "singularity.exe",
+            "SINGULARITY-Windows-x64.zip",
+            "BUILD-REPORT.txt",
+            "TEST-REPORT.txt",
+            "TEST-OUTPUT.txt"
+          )
+          $lines = @()
+          foreach ($name in $artifactNames) {
+            $full = Join-Path "dist" $name
+            if (-not (Test-Path $full)) {
+              Write-Error "Required artifact missing before hashing: $full"
+              exit 1
+            }
+            $h = (Get-FileHash -Algorithm SHA256 $full).Hash.ToLower()
+            $lines += "$h  $name"
+          }
+          $lines | Out-File -FilePath "dist\SHA256SUMS.txt" -Encoding ascii
+
+          # Immediately re-read and verify every entry in SHA256SUMS.txt.
+          $manifestLines = Get-Content "dist\SHA256SUMS.txt" | Where-Object { $_.Trim() -ne "" }
+          foreach ($ml in $manifestLines) {
+            if ($ml -notmatch '^([0-9a-f]{64})  (.+)$') {
+              Write-Error "Malformed SHA256SUMS.txt line: $ml"
+              exit 1
+            }
+            $expected = $matches[1]
+            $fname = $matches[2]
+            if ($fname -eq "SHA256SUMS.txt") {
+              Write-Error "SHA256SUMS.txt must not reference itself!"
+              exit 1
+            }
+            $actual = (Get-FileHash -Algorithm SHA256 (Join-Path "dist" $fname)).Hash.ToLower()
+            if ($actual -ne $expected) {
+              Write-Error "Checksum verification failed for $fname (expected $expected, got $actual)"
+              exit 1
+            }
+            Write-Host "VERIFIED: $actual  $fname"
+          }
+
+      - name: Upload verified Windows artifacts
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: singularity-windows-x64
+          path: |
+            dist/singularity.exe
+            dist/SINGULARITY-Windows-x64.zip
+            dist/SHA256SUMS.txt
+            dist/BUILD-REPORT.txt
+            dist/TEST-REPORT.txt
+            dist/TEST-OUTPUT.txt
+          if-no-files-found: error
+
+      - name: Upload diagnostic logs on failure (release NOT published)
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: singularity-windows-failure-logs
+          path: |
+            logs/
+          if-no-files-found: warn

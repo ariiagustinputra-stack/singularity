@@ -1,0 +1,177 @@
+# AI Studio Workspace Mode — Read-only rustfmt patch generator for SINGULARITY/.
+# Uses the exact pinned Rust toolchain from SINGULARITY/rust-toolchain.toml on
+# ubuntu-latest (1x free-quota multiplier) so the owner can inspect and apply
+# formatting changes without modifying business logic or regenerating Cargo.lock.
+# Does NOT push commits, does NOT modify windows-build.yml, and does NOT disable
+# Quality Gate 1 (cargo fmt --all -- --check).
+name: SINGULARITY Generate rustfmt Patch (AI Studio Workspace)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: singularity-ws-rustfmt-patch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-rustfmt-patch:
+    name: Run rustfmt (pinned toolchain) & Upload Patch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Verify SINGULARITY/ layout and preserve committed Cargo.lock
+        id: lock_guard
+        run: |
+          set -euo pipefail
+          test -f SINGULARITY/Cargo.toml || { echo "ERROR: SINGULARITY/Cargo.toml is missing." >&2; exit 1; }
+          test -f SINGULARITY/Cargo.lock || { echo "ERROR: SINGULARITY/Cargo.lock is missing. Refusing to proceed or regenerate Cargo.lock." >&2; exit 1; }
+          lock_sha_before="$(sha256sum SINGULARITY/Cargo.lock | awk '{print $1}')"
+          echo "lock_sha_before=${lock_sha_before}" >> "${GITHUB_OUTPUT}"
+          echo "Preserving committed SINGULARITY/Cargo.lock SHA-256: ${lock_sha_before}"
+          mkdir -p fmt-artifacts
+
+      - name: Setup pinned Rust toolchain (rustfmt only) from SINGULARITY/rust-toolchain.toml
+        id: toolchain
+        run: |
+          set -euo pipefail
+          test -f SINGULARITY/rust-toolchain.toml || { echo "ERROR: SINGULARITY/rust-toolchain.toml is missing." >&2; exit 1; }
+          channel="$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' SINGULARITY/rust-toolchain.toml | head -n1)"
+          if [ -z "${channel}" ]; then
+            echo "ERROR: Could not parse pinned channel from SINGULARITY/rust-toolchain.toml." >&2
+            exit 1
+          fi
+          case "${channel}" in
+            stable|beta|nightly)
+              echo "ERROR: Moving Rust channel '${channel}' is forbidden; pin an explicit version." >&2
+              exit 1
+              ;;
+          esac
+          rustup toolchain install "${channel}" --profile minimal --component rustfmt
+          rustup default "${channel}"
+          rustc_v="$(rustc --version)"
+          cargo_v="$(cargo --version)"
+          rustfmt_v="$(rustfmt --version)"
+          echo "channel=${channel}" >> "${GITHUB_OUTPUT}"
+          echo "rustc_v=${rustc_v}" >> "${GITHUB_OUTPUT}"
+          echo "cargo_v=${cargo_v}" >> "${GITHUB_OUTPUT}"
+          echo "rustfmt_v=${rustfmt_v}" >> "${GITHUB_OUTPUT}"
+          echo "Pinned: ${channel} | ${rustc_v} | ${cargo_v} | ${rustfmt_v}"
+
+      - name: Capture fmt check BEFORE formatting
+        id: fmt_before
+        working-directory: SINGULARITY
+        run: |
+          set -uo pipefail
+          cargo fmt --all -- --check > ../fmt-artifacts/fmt-check-before.txt 2>&1
+          before_rc=$?
+          echo "cargo fmt --all -- --check (BEFORE) exited with code: ${before_rc}"
+          echo "before_exit_code=${before_rc}" >> "${GITHUB_OUTPUT}"
+
+      - name: Run cargo fmt --all and verify fmt check AFTER formatting
+        working-directory: SINGULARITY
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          cargo fmt --all -- --check > ../fmt-artifacts/fmt-check-after.txt 2>&1
+          echo "cargo fmt --all -- --check (AFTER) exited with code: 0"
+
+      - name: Enforce strict scope guards (.rs only, Cargo.lock untouched) and build patch artifacts
+        run: |
+          set -euo pipefail
+          lock_sha_after="$(sha256sum SINGULARITY/Cargo.lock | awk '{print $1}')"
+          lock_sha_before="${{ steps.lock_guard.outputs.lock_sha_before }}"
+          if [ "${lock_sha_before}" != "${lock_sha_after}" ]; then
+            echo "ERROR: SINGULARITY/Cargo.lock changed during formatting! Aborting." >&2
+            exit 1
+          fi
+
+          # Check only tracked .rs files inside SINGULARITY/ changed (zero untracked files created).
+          untracked="$(git ls-files --others --exclude-standard -- SINGULARITY/)"
+          if [ -n "${untracked}" ]; then
+            echo "ERROR: Unexpected untracked files created inside SINGULARITY/: ${untracked}" >&2
+            exit 1
+          fi
+
+          changed_files="$(git diff --name-only)"
+          bad_files=""
+          while IFS= read -r f; do
+            [ -z "${f}" ] && continue
+            case "${f}" in
+              SINGULARITY/*.rs) ;;
+              *) bad_files="${bad_files} ${f}" ;;
+            esac
+          done <<< "${changed_files}"
+
+          if [ -n "${bad_files}" ]; then
+            echo "ERROR: Formatting modified non-.rs or out-of-scope files:${bad_files}" >&2
+            exit 1
+          fi
+
+          # Generate repo-root patch and SINGULARITY/-relative patch.
+          git diff --binary -- SINGULARITY/ > fmt-artifacts/fmt-changes.patch
+          git diff --binary --relative=SINGULARITY -- SINGULARITY/ > fmt-artifacts/fmt-changes-singularity.patch
+
+          {
+            echo "SINGULARITY rustfmt Patch Summary"
+            echo "================================="
+            echo "Git Commit SHA: ${{ github.sha }}"
+            echo "Pinned Channel: ${{ steps.toolchain.outputs.channel }}"
+            echo "rustc: ${{ steps.toolchain.outputs.rustc_v }}"
+            echo "cargo: ${{ steps.toolchain.outputs.cargo_v }}"
+            echo "rustfmt: ${{ steps.toolchain.outputs.rustfmt_v }}"
+            echo "cargo fmt --check (BEFORE) exit code: ${{ steps.fmt_before.outputs.before_exit_code }}"
+            echo "cargo fmt --check (AFTER) exit code: 0"
+            echo "Cargo.lock SHA-256 (unchanged): ${lock_sha_after}"
+            echo "Note: This workflow runs ONLY rustfmt. Clippy, build, and tests were NOT executed."
+            echo ""
+            echo "Modified Files"
+            echo "--------------"
+            if [ -z "${changed_files}" ]; then
+              echo "(none — repository was already formatted)"
+            else
+              printf '%s\n' "${changed_files}"
+              echo ""
+              echo "Diff Stat"
+              echo "---------"
+              git diff --stat -- SINGULARITY/
+            fi
+          } > fmt-artifacts/fmt-files.txt
+
+          # Package only the formatted .rs files preserving SINGULARITY/... paths.
+          if [ -n "${changed_files}" ]; then
+            printf '%s\n' "${changed_files}" | python3 -c "
+          import sys, zipfile
+          with zipfile.ZipFile('fmt-artifacts/fmt-formatted-rs.zip', 'w', zipfile.ZIP_DEFLATED) as zf:
+              for line in sys.stdin:
+                  p = line.strip()
+                  if p:
+                      zf.write(p, p)
+          "
+          else
+            echo "No formatted .rs archive created because no files changed." >> fmt-artifacts/fmt-files.txt
+          fi
+
+          # Compute and verify SHA256SUMS.txt inside fmt-artifacts/ (no self-reference).
+          cd fmt-artifacts
+          rm -f SHA256SUMS.txt
+          sha256sum $(ls -1 | sort) > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+          echo ""
+          echo "=== fmt-files.txt ==="
+          cat fmt-files.txt
+
+      - name: Upload rustfmt patch artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: singularity-rustfmt-patch
+          path: |
+            fmt-artifacts/
+          if-no-files-found: error

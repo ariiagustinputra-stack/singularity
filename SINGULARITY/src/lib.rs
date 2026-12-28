@@ -6,6 +6,7 @@ pub mod config;
 pub mod database;
 pub mod gateway;
 pub mod integrity;
+pub mod memory;
 pub mod platform;
 pub mod registry;
 pub mod resolver;

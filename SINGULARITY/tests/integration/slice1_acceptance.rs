@@ -1178,6 +1178,43 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
         ResolveApiResult::Rejected { ref body, .. } if body.decision == "NO_COMPATIBLE_VERSION"
     ));
 
+    // RES-001: higher compatible version wins even when the lower one is preferred.
+    let mut range_ids = Vec::new();
+    for version in ["3.12.4", "3.12.10", "3.13.0"] {
+        let file = h.create_fake_tool(&format!("rk/{version}.exe"), version.as_bytes());
+        let kind = if version == "3.12.10" {
+            ManagementType::External
+        } else {
+            ManagementType::Managed
+        };
+        let id = h.register_tool("tool", "rank", version, &file, kind);
+        h.authorize(&id);
+        range_ids.push(id);
+    }
+    let range = ResolutionRequest {
+        protocol_version: PROTOCOL_VERSION.into(),
+        idempotency_key: "rk-range".into(),
+        resource: ResourceSelector {
+            resource_type: "tool".into(),
+            name: "rank".into(),
+        },
+        constraints: ResolutionConstraints {
+            version: Some(">=3.12,<3.13".into()),
+            architecture: None,
+            capability: "execute".into(),
+            installation_id: None,
+        },
+        preferences: vec!["managed_first".into()],
+        reason: "version range".into(),
+    };
+    assert!(matches!(
+        resolve_resource(&h.config.database_path(), &writer, &inflight, &agent, range).await.unwrap(),
+        ResolveApiResult::Resolved(r) if r.claimed_version == "3.12.10"
+    ));
+
+    for id in range_ids {
+        h.revoke(&id);
+    }
     // RES-006 & RES-007: Stable (1.5.0) ranks above prerelease (2.0.0-rc.1); external_first picks id_ext.
     let req_ext = ResolutionRequest {
         protocol_version: PROTOCOL_VERSION.to_string(),

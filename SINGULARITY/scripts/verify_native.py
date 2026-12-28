@@ -64,6 +64,11 @@ def resolve(key, constraint=">=3.12,<4", expected=200):
 
 with tempfile.TemporaryDirectory(prefix="singularity-native-") as root:
     base = [str(exe), "--root", root, "--port", str(port)]
+    marker = Path(root) / "probe.ran"
+    probe = Path(root) / "probe.exe"
+    source = Path(root) / "probe.rs"
+    source.write_text('fn main(){std::fs::write(std::env::current_exe().unwrap().with_extension("ran"), b"ran").unwrap();}')
+    subprocess.run(["rustc", str(source), "-o", str(probe)], check=True, cwd=root)
     owner = cli("init")[-1]
     registration = cli("agent", "register", "--name", "native-test", token=owner)
     aid = registration[0].split()[-1]
@@ -92,6 +97,10 @@ with tempfile.TemporaryDirectory(prefix="singularity-native-") as root:
             call(resources, expected=401)
             if cycle == 0:
                 inst = "/api/v1/installations"
+                call(inst, owner, {"type": "tool", "name": "probe", "claimed_version": "1.0.0",
+                     "path": str(probe), "management_type": "EXTERNAL"}, 201)
+                assert not marker.exists()
+                print("PASS passive registration without running instrumented PE")
                 wrong = call(inst, owner, {"type": "runtime", "name": "python", "claimed_version": "1.0.0",
                              "path": str(tool), "management_type": "EXTERNAL"}, 201)
                 assert wrong["metadata_version"].startswith(version + ".")
@@ -103,6 +112,10 @@ with tempfile.TemporaryDirectory(prefix="singularity-native-") as root:
                 url = inst + "/" + result["installation_id"]
                 call(url + "/authorize", agent, {}, 403)
                 call(url + "/authorize", owner, {})
+                online = json.loads("".join(cli("resolve", "--type", "runtime", "--name", "python",
+                    "--idempotency-key", "cli-online", "--version", ">=3.12,<4", token=agent)))
+                assert online["decision"] == "RESOLVED" and Path(online["path"]).samefile(tool)
+                print("PASS online CLI and metadata conflict rejection")
                 first = resolve("first")
                 assert first["decision"] == "RESOLVED" and Path(first["path"]).samefile(tool)
                 assert first["claimed_version"] == version and first["architecture"] == "x86_64"
@@ -125,6 +138,9 @@ with tempfile.TemporaryDirectory(prefix="singularity-native-") as root:
                 daemon.send_signal(signal.CTRL_BREAK_EVENT)
                 assert daemon.wait(timeout=20) == 0
         assert json.loads("\n".join(cli("audit", "verify")))["status"] == "VALID"
+    assert not marker.exists()
+    subprocess.run([str(probe)], check=True, cwd=root)
+    assert marker.read_bytes() == b"ran"
     cli("permission", "revoke", *grant, token=owner)
     db = next(Path(root).rglob("singularity.sqlite3"))
     conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)

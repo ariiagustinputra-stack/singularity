@@ -1,3 +1,11 @@
+# Pembaruan lokal 28 Desember 2026
+
+90 PASS, 0 FAIL, 10 BLOCKED (KILO-001 sampai KILO-010), 1 NOT TESTED (RUN-001). Lihat TEST-REPORT.md, INSTALL.md dan ACCEPTANCE-TESTS.md. Gunakan Cargo.lock yang dilacak dan py -3.12 scripts/verify_release.py <jalur-log-baru>. Jangan regenerasi lockfile. Tahap berikutnya adalah RUN-001 dan integrasi Kilo asli. Slice 2 menunggu persetujuan Axell.
+
+Checkpoint 83e04be memperbaiki Win32, gateway dan startup. e110a12 menguji kompatibilitas checksum lintas checkout. 512b819 menambah uji CLI, probe dan ranking. fca1b37 menolak target Agent ambigu serta memperketat tes audit.
+
+## Arsip sebelum takeover, status historis
+
 # HANDOVER — SINGULARITY Slice 1
 
 ## Actual Repository Structure (Synced AI Studio Workspace)

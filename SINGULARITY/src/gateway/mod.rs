@@ -700,7 +700,14 @@ async fn handle_authorization_change(
             "RESOURCE_UNAVAILABLE",
             "installation not found",
         ),
-        Err(err) => json_error(StatusCode::CONFLICT, "INVALID_REQUEST", err.to_string()),
+        Err(err) if err.0 == "cannot authorize a non-CURRENT installation" => {
+            json_error(StatusCode::CONFLICT, "INVALID_REQUEST", err.0)
+        }
+        Err(_) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "authorization change failed",
+        ),
     }
 }
 

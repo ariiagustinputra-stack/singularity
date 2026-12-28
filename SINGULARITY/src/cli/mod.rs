@@ -569,10 +569,11 @@ async fn local_http_request(
             raw.extend_from_slice(&chunk[..n]);
         }
 
-        let text = String::from_utf8_lossy(&raw);
-        let Some((head, body_part)) = text.split_once("\r\n\r\n") else {
+        let Some(boundary) = raw.windows(4).position(|s| s == b"\r\n\r\n") else {
             return Err("malformed HTTP response from daemon".to_string());
         };
+        let head = std::str::from_utf8(&raw[..boundary]).map_err(|_| "invalid HTTP headers")?;
+        let body_part = &raw[boundary + 4..];
         let status_code = head
             .lines()
             .next()
@@ -586,7 +587,7 @@ async fn local_http_request(
         let final_body = if is_chunked {
             decode_chunked_body(body_part)?
         } else {
-            body_part.to_string()
+            String::from_utf8(body_part.to_vec()).map_err(|_| "invalid UTF-8 response")?
         };
 
         Ok((status_code, final_body))
@@ -597,24 +598,35 @@ async fn local_http_request(
         .map_err(|_| "local daemon request timed out".to_string())?
 }
 
-fn decode_chunked_body(input: &str) -> Result<String, String> {
-    let mut rest = input;
-    let mut out = String::new();
+fn decode_chunked_body(mut rest: &[u8]) -> Result<String, String> {
+    let mut out = Vec::new();
     loop {
-        let Some((size_line, after_size)) = rest.split_once("\r\n") else {
-            return Err("malformed chunked HTTP response".to_string());
-        };
-        let size_hex = size_line.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_hex, 16)
-            .map_err(|_| "invalid chunk length in HTTP response".to_string())?;
+        let end = rest
+            .windows(2)
+            .position(|s| s == b"\r\n")
+            .ok_or("missing chunk size")?;
+        let line = std::str::from_utf8(&rest[..end]).map_err(|_| "invalid chunk header")?;
+        let size = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
+            .map_err(|_| "invalid chunk length")?;
+        rest = &rest[end + 2..];
+        let (chunk, tail) = rest.split_at_checked(size).ok_or("truncated chunk")?;
+        rest = tail
+            .strip_prefix(b"\r\n")
+            .ok_or("missing chunk terminator")?;
         if size == 0 {
-            break;
+            return String::from_utf8(out).map_err(|_| "invalid UTF-8 response".into());
         }
-        if after_size.len() < size + 2 {
-            return Err("truncated chunk in HTTP response".to_string());
-        }
-        out.push_str(&after_size[..size]);
-        rest = &after_size[size + 2..];
+        out.extend_from_slice(chunk);
     }
-    Ok(out)
+}
+
+#[test]
+fn chunk_lengths_count_bytes_and_reject_invalid_framing() {
+    assert_eq!(
+        decode_chunked_body(b"1\r\n\xc3\r\n1\r\n\xa9\r\n0\r\n\r\n").unwrap(),
+        "\u{e9}"
+    );
+    assert!(decode_chunked_body(b"ffffffffffffffff\r\n").is_err());
+    assert!(decode_chunked_body(b"1\r\nx??0\r\n\r\n").is_err());
+    assert!(decode_chunked_body(b"0\r\n").is_err());
 }

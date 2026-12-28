@@ -1601,3 +1601,21 @@ fn agent_names_cannot_shadow_ids() {
         id
     );
 }
+
+#[test]
+fn audit_counter_detects_suffix_loss_and_refuses_invalid_append() {
+    for change in [
+        "DROP TRIGGER audit_no_delete; DELETE FROM audit_log WHERE sequence=(SELECT max(sequence) FROM audit_log)",
+        "UPDATE sqlite_sequence SET seq=9223372036854775807 WHERE name='audit_log'",
+        "UPDATE sqlite_sequence SET seq='broken' WHERE name='audit_log'",
+    ] {
+        let h = TestHarness::new();
+        h.make_agent("audit-test");
+        let mut db = h.open_writer();
+        db.execute_batch(change).unwrap();
+        assert!(verify_audit_chain(&db).is_err());
+        let tx = db.transaction().unwrap();
+        assert!(append_audit_in_tx(&tx, None, "test", &serde_json::json!({}), now_unix_ms()).is_err());
+        tx.rollback().unwrap();
+    }
+}

@@ -1,3 +1,13 @@
+# Pembaruan lokal 28 Desember 2026
+
+Slice 1 terverifikasi lokal pada Windows 11 x64. 101/101 kriteria lulus setelah migrasi yang disetujui Axell. Rust 27/27, SQLite 15/15, Friday Crew dan OpenCode masing-masing 3/3. Lihat TEST-REPORT.md dan FRIDAY-OPENCODE.md. Lihat TEST-REPORT.md, INSTALL.md dan ACCEPTANCE-TESTS.md. Gunakan Cargo.lock yang dilacak dan py -3.12 scripts/verify_release.py <jalur-log-baru>. Jangan regenerasi lockfile. Tidak ada publikasi atau aktivasi permanen klien. Slice 2 menunggu persetujuan Axell.
+
+Checkpoint 83e04be memperbaiki Win32, gateway dan startup. e110a12 menguji kompatibilitas checksum lintas checkout. 512b819 menambah uji CLI, probe dan ranking. fca1b37 menolak target Agent ambigu serta memperketat tes audit.
+
+Checkpoint e166d2f memperkuat audit, decoder HTTP dan sanitasi error. cb62531 menguji runtime offline dan memeriksa identitas handle file. 8807623 menambah bukti per Agent. Baseline awal 49ed7dc. Gunakan scripts/offline-procedure.txt di sandbox tanpa jaringan dan ikuti FRIDAY-OPENCODE.md hanya untuk uji AI yang disetujui. Paket final juga memerlukan log offline, OpenCode dan Friday. Instruksi historis di bawah tidak berlaku untuk rilis ini.
+
+## Arsip sebelum takeover, status historis
+
 # CHANGELOG — SINGULARITY
 
 ## [0.1.4-slice1-toolchain-1.99] — 2026-12-27

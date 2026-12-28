@@ -1,73 +1,27 @@
-# TEST-REPORT — SINGULARITY Slice 1
+# Hasil final Slice 1
 
-## Build & Verification Environment
+Slice 1 terverifikasi lokal pada Windows 11 x64. 101/101 kriteria lulus setelah migrasi yang disetujui Axell. Rust 27/27, SQLite 15/15, Friday Crew dan OpenCode masing-masing 3/3. Lihat TEST-REPORT.md dan FRIDAY-OPENCODE.md.
 
-- OS: Linux x86_64 (`gvisor`)
-- `rustc` / `cargo` / `rustfmt` / `clippy-driver`: **NOT INSTALLED**
-- `x86_64-w64-mingw32-gcc`: **NOT INSTALLED**
-- `sqlite3` CLI: **NOT INSTALLED**
-- Python 3.11.2 / SQLite **3.40.1** (stdlib `sqlite3`): **AVAILABLE**
-- `sha256sum`: **AVAILABLE**
-- Windows 11 host & Kilo Code runtime: **NOT AVAILABLE**
+Baseline 49ed7dc pada takeover/slice-1. Kode rilis cb62531. Integrasi 8807623. Git lokal dipertahankan. Windows build 26100, VS 2022 Build Tools, Rust 1.99.0 MSVC dan Python 3.12.10.
 
-## Native CI Run #3 Results (GitHub Actions `windows-latest`, Rust `1.84.1`)
+| Bukti | Hasil |
+|---|---|
+| TEST-OUTPUT.txt | fmt dan Clippy -D warnings lulus. Discovery 27/27, unit 3, integrasi 18, Windows 6, gagal 0, diabaikan 0. Build release terkunci lulus. |
+| SQLite dan workflow | 15/15 DDL, pemeriksaan urutan workflow lokal lulus. GitHub Actions tidak dijalankan. |
+| Native | Dua siklus daemon, rotasi, mutex, 16 request serentak, HTTP dan CLI, PE konflik, hash, pencabutan, restart, WAL, audit, FK dan integrity_check lulus. |
+| OFFLINE-OUTPUT.txt | Sandbox Windows menolak koneksi socket dengan 10013. CLI release tanpa environment pengguna dan handler asli dalam proses lulus. Transport TCP loopback diuji terpisah di akun biasa. Jaringan host tidak dinonaktifkan. |
+| CLIENT-OUTPUT.txt | Enam sesi AI dengan ID sesuai audit. Lihat FRIDAY-OPENCODE.md. |
+| ACCEPTANCE-TESTS.md | 101 PASS, 0 FAIL, 0 BLOCKED, 0 NOT TESTED. Satu tes dapat mendukung beberapa kriteria. |
 
-| Gate | Command | Result |
-|---|---|---|
-| Format | `cargo fmt --all -- --check` | **`PASS`** (after applying official `rustfmt 1.84.1` patch) |
-| Clippy | `cargo clippy --locked --all-targets --all-features -- -D warnings` | **`FAIL`** (`clap_builder-4.6.10/Cargo.toml`: `feature 'edition2024' is required` on Cargo `1.84.1`) |
-| Tests | `cargo test --locked` | `NOT RUN` (blocked by Gate 2 failure) |
-| Release Build | `cargo build --release --locked` | `NOT RUN` (blocked by Gate 2 failure) |
+## Audit per modul
 
-> **Toolchain updated to `1.99.0` (provisional):** Re-run CI after syncing `rust-toolchain.toml` and `windows-build.yml` (do NOT overwrite `SINGULARITY/Cargo.lock`). Clippy, compilation, and tests remain **UNVERIFIED**.
+- main, lib dan config mempertahankan exit status, root eksplisit dan bind IPv4 loopback. Root data harus privat dan tepercaya. Tidak ada jaminan terhadap penggantian folder database oleh akun lokal.
+- authentication dan authorization memakai token acak, hash, pembandingan konstan setelah lookup, role Owner, status aktif dan DENY dominan. Uji rotasi dan akses silang lulus. Timing lookup indeks dan salinan rahasia di memori tetap terbatas perlindungannya.
+- database dan audit memakai WAL, reader query_only, antrean writer dan transaksi atomik. Verifikasi sekarang membaca satu snapshot dan memeriksa urutan dari 1 hingga sqlite_sequence. Counter invalid, overflow atau penghapusan suffix dengan counter utuh ditolak. Tidak ada pemulihan destruktif.
+- registry dan resolver menjaga status CURRENT dan AUTHORIZED, memeriksa kembali fakta sebelum commit, membatasi replay setelah pencabutan dan mengendalikan duplikasi per Agent. Limit tunggu duplikat dapat menghasilkan konflik sementara. Replay adalah bukti historis.
+- canonical, policy dan version mempertahankan JSON ketat, penolakan field dan key ganda, kebijakan terkompilasi, urutan numerik dan preferensi sesudah batas versi. Dua titik asumsi internal adalah serialisasi kebijakan statis dan grup registry yang baru dimasukkan sebelum last_mut.
+- platform dan integrity memvalidasi volume, indeks, jumlah link dan atribut handle yang dibaca. Hash dan PE memakai satu handle dengan share read saja. Uji pergantian identitas meskipun byte sama dan penolakan writer lulus. File masih bisa berubah setelah handle ditutup. DLL dan konfigurasi berada di luar cakupan.
+- gateway dan CLI menerapkan deadline dan sanitasi. Kegagalan database otorisasi kini menghasilkan HTTP 500 generik. Parser chunk mengolah byte sebelum UTF-8 dan memeriksa batas panjang. Pekerjaan blocking dan transaksi yang telah dikirim dapat selesai setelah timeout. Kontrol shutdown diuji dengan Ctrl+Break.
+- Script native dan AI memakai database sementara. Uji offline menggunakan program Rust karena kebijakan PowerShell melarang skrip lokal. Tidak ada perubahan kebijakan sistem.
 
-> **Important distinction:** Passing SQLite DDL checks below does **NOT** constitute passing Rust database integration tests (`cargo test --locked`).
-
-## Executed Reproducible SQLite DDL Verification (`scripts/verify_sqlite.py`)
-
-Command executed: `python3 SINGULARITY/scripts/verify_sqlite.py`
-SQLite engine: **3.40.1** | Migration: `migrations/0001_initial.sql` (13 statements, SHA-256 `2c24be8d9b60a8d0efd522f8a2a574a83671b4c168d0f035215d2af783e19d4e`)
-
-| Check ID | Procedure | Expected | Actual | Result |
-|---|---|---|---|---|
-| `SQL-01` | Apply migration 0001 in `BEGIN IMMEDIATE ... COMMIT` | Committed atomically | Committed cleanly | `PASS` |
-| `SQL-02` | List non-`sqlite_*` tables from `sqlite_master` | Exact 7 tables | Exact 7 tables | `PASS` |
-| `SQL-03` | Inspect `journal_mode`, `synchronous`, `foreign_keys` | `wal, 2, 1` | `wal, 2, 1` | `PASS` |
-| `SQL-04` | Run `PRAGMA integrity_check;` | `['ok']` | `['ok']` | `PASS` |
-| `SQL-05` | Run `PRAGMA foreign_key_check;` | `[]` | `[]` | `PASS` |
-| `SQL-06` | Insert orphan `resource_installations.resource_id` | `IntegrityError` | `FOREIGN KEY constraint failed` | `PASS` |
-| `SQL-07` | Insert duplicate `CURRENT` `path_key` | `IntegrityError` | `UNIQUE constraint failed: resource_installations.path_key` | `PASS` |
-| `SQL-08` | Update `superseded_by = id` | `IntegrityError` | `CHECK constraint failed: superseded_by IS NULL OR superseded_by <> id` | `PASS` |
-| `SQL-09` | Deferred-FK atomic supersession tx + `foreign_key_check` | Commit, `fkc=[]` | `committed, fkc=[]` | `PASS` |
-| `SQL-10` | Insert non-`RESOLVED` request with `installation_id` | `IntegrityError` | `CHECK constraint failed` | `PASS` |
-| `SQL-11` | `UPDATE` and `DELETE` on `requests` | Trigger abort on both | `'completed requests are immutable'` on both | `PASS` |
-| `SQL-12` | `UPDATE` and `DELETE` on `audit_log` | Trigger abort on both | `'audit_log is append-only'` on both | `PASS` |
-| `SQL-13` | `INSERT` on `mode=ro` + `query_only=ON` reader | `OperationalError` | `'attempt to write a readonly database'` | `PASS` |
-| `SQL-14` | Force FK error on `audit_log` after `resources` insert & rollback | `count=0` | `count=0` | `PASS` |
-| `SQL-15` | Verify stored `schema_migrations.checksum` equals file SHA-256 | Match | Match (`version=1, 2c24be8d9b60a8d0...`) | `PASS` |
-
-**Total SQLite DDL checks:** **15** | **PASS:** **15** | **FAIL:** **0**
-
-## Executed Workflow Invariant Verification (`scripts/verify_workflow_order.py`)
-
-Command executed: `python3 SINGULARITY/scripts/verify_workflow_order.py`
-Result: **ALL CHECKS PASSED (24/24)** (`workflow_dispatch`, `contents: read`, 5/5 actions pinned to 40-hex commit SHAs, explicit `rust-toolchain.toml` channel **`1.99.0`** provisional >= `1.85.0` Edition 2024, strict `--locked` gates, strict order `Finalize -> Status -> TEST-REPORT -> Zip -> Compare -> SHA256SUMS -> Upload`, zero post-checksum writes, zero circular ZIP self-reference, FIX-02 internal/external SHA-256 gate, **AUD-07** mandatory per-target discovery/execution, **AUD-08** dynamic CI `TEST-REPORT.txt`, **AUD-10** strict `discovered == executed + ignored` parity & zero-ignore mandatory gate).
-
-> **Note:** This repository file (`TEST-REPORT.md`) is the **pre-CI historical baseline**. On GitHub Actions, `dist\TEST-REPORT.txt` is generated dynamically from actual CI test execution outputs (`AUD-08`).
-
-## Static Source & Hygiene Checks
-
-- **Rename cleanliness:** `0` stray active legacy references outside historical notes in `CHANGELOG.md` and `AUDIT-RESPONSE.md`.
-- **Rust syntax bracket check (18 `.rs` files):** `18` checked, `0` unbalanced brackets (raw/byte-raw strings and comments handled properly). Does **NOT** prove compilation!
-- **Dependency check (`Cargo.toml`):** Minimal runtime/dev crates; zero cloud/AI/HTTP-client crates; nested `[[test]]` targets `slice1_acceptance` and `windows_native` explicitly declared.
-
-## Acceptance Test Totals (101)
-
-- `PASS`: **10** (SQLite DDL only: `DB-001`, `DB-002`, `DB-003`, `DB-004`, `DB-007`, `DB-010`, `AUD-001`, `AUD-002`, `REG-007`, `REG-008`)
-- `FAIL`: **0**
-- `BLOCKED`: **85** (require `cargo`/`rustc`, Windows 11, or real Kilo Code)
-- `NOT TESTED`: **6** (`INT-007`, `IDEM-005`, `RUN-001`, `RUN-002`, `RUN-007`, `RUN-011`)
-
-## Final Status
-
-**TOOLCHAIN COMPATIBILITY FIX — NATIVE CI VERIFICATION PENDING**
+Audit mencakup semua modul Rust Slice 1. Pengujian tidak mengukur cakupan setiap cabang, semua interleaving thread, seluruh kondisi I/O gagal, semua konfigurasi Windows atau jalur Unix. Belum ada pengujian instalasi pada mesin bersih. Paket adalah hasil lokal, tanpa tanda tangan penerbit.

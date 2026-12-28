@@ -18,7 +18,7 @@ use crate::config::{
 };
 use crate::database::{open_reader_connection, DatabaseError, WriterHandle};
 use crate::integrity::{
-    compare_claimed_and_metadata, verify_entrypoint_hash, Architecture, IntegrityObservation,
+    compare_claimed_and_metadata, verify_open_entrypoint, Architecture, IntegrityObservation,
     MetadataComparison, HASH_SCOPE_ENTRYPOINT_ONLY,
 };
 use crate::registry::{
@@ -568,7 +568,7 @@ pub async fn build_replay_response(
     .map_err(|e| DatabaseError(e.to_string()))?;
 
     if !permitted {
-        let _ = writer
+        writer
             .record_audit_event(
                 Some(agent.id.clone()),
                 "resolution.replay_denied".to_string(),
@@ -577,7 +577,7 @@ pub async fn build_replay_response(
                     "reason": "PERMISSION_DENIED"
                 }),
             )
-            .await;
+            .await?;
         return Ok(ResolveApiResult::ReplayDenied(ReplayDeniedResponse {
             request_id: stored.id,
             replayed: true,
@@ -655,7 +655,7 @@ pub async fn build_replay_response(
     };
 
     if let Some(reason) = deny_reason {
-        let _ = writer
+        writer
             .record_audit_event(
                 Some(agent.id.clone()),
                 "resolution.replay_denied".to_string(),
@@ -665,7 +665,7 @@ pub async fn build_replay_response(
                     "reason": reason
                 }),
             )
-            .await;
+            .await?;
         return Ok(ResolveApiResult::ReplayDenied(ReplayDeniedResponse {
             request_id: stored.id,
             replayed: true,
@@ -1102,7 +1102,11 @@ pub async fn resolve_resource(
                     // symlink, junction, hardlink, or alias replacement cannot slip past File::open.
                     match crate::platform::canonicalize_installation_path(&path_owned) {
                         Ok(canon) if canon.path_key == expected_path_key => {
-                            let (o, h) = verify_entrypoint_hash(&canon.os_path, &baseline);
+                            let (o, h) = verify_open_entrypoint(
+                                &canon.os_path,
+                                &baseline,
+                                Some(&expected_path_key),
+                            );
                             (o, h, None, now_unix_ms())
                         }
                         Ok(_) => (
@@ -1363,7 +1367,7 @@ pub async fn resolve_resource(
 /// 1. Stable release over prerelease.
 /// 2. Higher compatible version over lower.
 /// 3. Management type preference (`managed_first` or `external_first`).
-/// Note: UUID is deliberately NOT used here so equal candidates trigger AMBIGUOUS_RESOURCE.
+///    Note: UUID is deliberately NOT used here so equal candidates trigger AMBIGUOUS_RESOURCE.
 fn compare_candidates(a: &EligibleCandidate, b: &EligibleCandidate, pref: Preference) -> Ordering {
     // 1. Stable > prerelease.
     match (a.parsed_version.is_stable(), b.parsed_version.is_stable()) {

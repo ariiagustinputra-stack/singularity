@@ -101,24 +101,19 @@ pub fn append_audit_in_tx<T: Serialize>(
         .optional()
         .map_err(|e| AuditError(format!("failed to read audit chain tip: {e}")))?;
 
-    let sqlite_seq: i64 = tx
-        .query_row(
-            "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'audit_log'), 0)",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
-
-    let (next_seq, prev_hash) = match last_row {
+    let (tip, prev_hash) = match last_row {
         Some((seq, hash_bytes)) => {
             let prev: [u8; 32] = hash_bytes
                 .try_into()
                 .map_err(|_| AuditError("corrupt audit prev_hash length".to_string()))?;
-            let next = seq.max(sqlite_seq) + 1;
-            (next, prev)
+            (seq, prev)
         }
-        None => (sqlite_seq + 1, GENESIS_PREV_HASH),
+        None => (0, GENESIS_PREV_HASH),
     };
+    check_sequence(tx, tip)?;
+    let next_seq = tip
+        .checked_add(1)
+        .ok_or_else(|| AuditError("audit sequence exhausted".into()))?;
 
     let hash = compute_audit_hash(
         next_seq,
@@ -154,8 +149,35 @@ pub fn append_audit_in_tx<T: Serialize>(
     Ok(next_seq)
 }
 
+// A separate trusted checkpoint is still needed against a coordinated rewrite.
+fn check_sequence(conn: &Connection, tip: i64) -> Result<(), AuditError> {
+    let counter: Option<i64> = conn
+        .query_row(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'audit_log'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| AuditError(format!("invalid audit sequence counter: {e}")))?;
+    if tip < 0 || counter.unwrap_or(0) != tip {
+        return Err(AuditError(
+            "audit tip differs from SQLite sequence counter".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Verifies the entire audit hash chain from genesis to tip.
 pub fn verify_audit_chain(conn: &Connection) -> Result<AuditVerificationReport, AuditError> {
+    // Pin the counter and the chain to the same snapshot during concurrent appends.
+    let _snapshot = if conn.is_autocommit() {
+        Some(
+            conn.unchecked_transaction()
+                .map_err(|e| AuditError(e.to_string()))?,
+        )
+    } else {
+        None
+    };
     let mut stmt = conn
         .prepare(
             "SELECT sequence, actor_id, action, payload, prev_hash, hash, created_at
@@ -169,7 +191,7 @@ pub fn verify_audit_chain(conn: &Connection) -> Result<AuditVerificationReport, 
         .map_err(|e| AuditError(format!("failed to query audit log: {e}")))?;
 
     let mut expected_prev = GENESIS_PREV_HASH;
-    let mut expected_seq: Option<i64> = None;
+    let mut tip = 0_i64;
     let mut count: u64 = 0;
 
     while let Some(row) = rows
@@ -205,12 +227,10 @@ pub fn verify_audit_chain(conn: &Connection) -> Result<AuditVerificationReport, 
             .try_into()
             .map_err(|_| AuditError(format!("audit entry {sequence}: hash not 32 bytes")))?;
 
-        if let Some(exp) = expected_seq {
-            if sequence != exp {
-                return Err(AuditError(format!(
-                    "audit chain gap/reorder detected: expected sequence {exp}, found {sequence}"
-                )));
-            }
+        if tip.checked_add(1) != Some(sequence) {
+            return Err(AuditError(format!(
+                "audit chain gap after {tip}, found {sequence}"
+            )));
         }
         if prev_hash != expected_prev {
             return Err(AuditError(format!(
@@ -233,10 +253,11 @@ pub fn verify_audit_chain(conn: &Connection) -> Result<AuditVerificationReport, 
         }
 
         expected_prev = stored_hash;
-        expected_seq = Some(sequence + 1);
+        tip = sequence;
         count += 1;
     }
 
+    check_sequence(conn, tip)?;
     Ok(AuditVerificationReport {
         entries_checked: count,
         head_hash: hex::encode(expected_prev),

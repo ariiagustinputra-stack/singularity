@@ -8,3 +8,5 @@
 .env
 *.token
 singularity-data/
+
+/scripts/__pycache__/

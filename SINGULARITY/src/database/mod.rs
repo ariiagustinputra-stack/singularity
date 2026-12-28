@@ -41,7 +41,7 @@ impl std::error::Error for DatabaseError {}
 
 pub fn migration_0001_checksum() -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(MIGRATION_0001_SQL.as_bytes());
+    hasher.update(MIGRATION_0001_SQL.replace("\r\n", "\n").as_bytes());
     hasher.finalize().into()
 }
 
@@ -141,7 +141,7 @@ pub fn list_application_tables(conn: &Connection) -> Result<BTreeSet<String>, Da
     let mut stmt = conn
         .prepare(
             "SELECT name FROM sqlite_master
-             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
              ORDER BY name ASC",
         )
         .map_err(|e| DatabaseError(format!("failed to inspect sqlite_master: {e}")))?;
@@ -165,6 +165,37 @@ pub fn verify_exact_application_tables(conn: &Connection) -> Result<(), Database
         return Err(DatabaseError(format!(
             "application table set mismatch: expected {expected:?}, found {actual:?}"
         )));
+    }
+    Ok(())
+}
+
+// Compare the live DDL with SQLite's own representation of the pinned migration.
+fn verify_schema(conn: &Connection) -> Result<(), DatabaseError> {
+    fn definitions(db: &Connection) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = db.prepare(
+            "SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name",
+        )?;
+        let rows = stmt.query_map([], |row| Ok(row.get::<_, String>(0)?.replace("\r\n", "\n")))?;
+        rows.collect()
+    }
+    verify_exact_application_tables(conn)?;
+    let inspect =
+        |err: rusqlite::Error| DatabaseError(format!("schema verification failed: {err}"));
+    let reference = Connection::open_in_memory().map_err(inspect)?;
+    reference
+        .execute_batch(MIGRATION_0001_SQL)
+        .map_err(inspect)?;
+    let versions: i64 = conn
+        .query_row("SELECT count(*) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .map_err(inspect)?;
+    if versions != 1
+        || definitions(conn).map_err(inspect)? != definitions(&reference).map_err(inspect)?
+    {
+        return Err(DatabaseError(
+            "live schema differs from migration 0001".into(),
+        ));
     }
     Ok(())
 }
@@ -198,13 +229,18 @@ pub fn apply_or_verify_migrations(conn: &mut Connection) -> Result<(), DatabaseE
                 let stored_arr: [u8; 32] = stored.try_into().map_err(|_| {
                     DatabaseError("stored migration checksum is not 32 bytes".to_string())
                 })?;
-                if stored_arr != expected_checksum {
+                // Earlier Windows checkouts embedded CRLF via include_str!.
+                let legacy = MIGRATION_0001_SQL
+                    .replace("\r\n", "\n")
+                    .replace('\n', "\r\n");
+                let legacy_checksum: [u8; 32] = Sha256::digest(legacy.as_bytes()).into();
+                if stored_arr != expected_checksum && stored_arr != legacy_checksum {
                     return Err(DatabaseError(format!(
                         "migration {} checksum mismatch: refusing startup",
                         MIGRATION_0001_VERSION
                     )));
                 }
-                verify_exact_application_tables(conn)?;
+                verify_schema(conn)?;
                 return Ok(());
             }
             None => {
@@ -244,7 +280,7 @@ pub fn apply_or_verify_migrations(conn: &mut Connection) -> Result<(), DatabaseE
     )
     .map_err(|e| DatabaseError(format!("failed to record migration 0001: {e}")))?;
 
-    verify_exact_application_tables(&tx)?;
+    verify_schema(&tx)?;
 
     tx.commit()
         .map_err(|e| DatabaseError(format!("failed to commit migration 0001: {e}")))?;
@@ -330,6 +366,21 @@ pub fn bootstrap_owner(
     Ok((owner_id, token))
 }
 
+// Older databases may contain an agent named after another agent's UUID.
+fn reject_ambiguous_agent(conn: &Connection, selector: &str) -> Result<(), DatabaseError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM agents WHERE id = ?1 OR name = ?1",
+            [selector],
+            |row| row.get(0),
+        )
+        .map_err(|e| DatabaseError(e.to_string()))?;
+    if count > 1 {
+        return Err(DatabaseError("ambiguous agent name or ID".into()));
+    }
+    Ok(())
+}
+
 pub fn register_agent(
     conn: &mut Connection,
     actor_id: &str,
@@ -355,6 +406,19 @@ pub fn register_agent(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
+
+    let collision: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE id = ?1 OR name = ?2)",
+            params![trimmed, agent_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| DatabaseError(e.to_string()))?;
+    if collision {
+        return Err(DatabaseError(
+            "agent name and ID must be unambiguous".into(),
+        ));
+    }
 
     tx.execute(
         "INSERT INTO agents (id, name, role, token_hash, status, created_at)
@@ -407,6 +471,7 @@ pub fn rotate_agent_token(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
 
+    reject_ambiguous_agent(&tx, agent_name_or_id)?;
     let target: Option<(String, String)> = tx
         .query_row(
             "SELECT id, name FROM agents WHERE id = ?1 OR name = ?1",
@@ -456,6 +521,7 @@ pub fn disable_agent(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
 
+    reject_ambiguous_agent(&tx, agent_name_or_id)?;
     let target: Option<(String, String, String)> = tx
         .query_row(
             "SELECT id, name, role FROM agents WHERE id = ?1 OR name = ?1",
@@ -516,6 +582,7 @@ pub fn set_permission(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
 
+    reject_ambiguous_agent(&tx, agent_name_or_id)?;
     let target: Option<(String, String, String)> = tx
         .query_row(
             "SELECT id, name, role FROM agents WHERE id = ?1 OR name = ?1",
@@ -616,6 +683,7 @@ pub fn revoke_permission(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
 
+    reject_ambiguous_agent(&tx, agent_name_or_id)?;
     let target: Option<(String, String)> = tx
         .query_row(
             "SELECT id, name FROM agents WHERE id = ?1 OR name = ?1",

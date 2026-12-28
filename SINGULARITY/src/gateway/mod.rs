@@ -21,7 +21,7 @@ use crate::config::{
     DEFAULT_AUDIT_PAGE_SIZE, MAX_AUDIT_PAGE_SIZE, MAX_STRING_LEN,
 };
 use crate::database::{open_reader_connection, DatabaseError, WriterHandle};
-use crate::integrity::inspect_entrypoint_passive;
+use crate::integrity::inspect_verified;
 use crate::platform::canonicalize_installation_path;
 use crate::registry::{list_visible_resources, ManagementType, RegisterInstallationInput};
 use crate::resolver::canonical::deserialize_strict;
@@ -78,39 +78,63 @@ fn status_from_u16(code: u16) -> StatusCode {
     StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-async fn enforce_loopback_host(
+fn valid_host(value: &str) -> bool {
+    let (name, suffix) = if let Some(port) = value.strip_prefix("[::1]") {
+        ("[::1]", port)
+    } else {
+        value.split_at(value.find(':').unwrap_or(value.len()))
+    };
+    (name.eq_ignore_ascii_case("localhost") || matches!(name, "127.0.0.1" | "[::1]"))
+        && (suffix.is_empty()
+            || suffix.strip_prefix(':').is_some_and(|port| {
+                port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+            }))
+}
+
+async fn guard_request(
+    State(state): State<AppState>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    if let Some(host_val) = req.headers().get(axum::http::header::HOST) {
-        let Ok(host_str) = host_val.to_str() else {
-            return json_error(
-                StatusCode::BAD_REQUEST,
-                "INVALID_REQUEST",
-                "invalid Host header",
-            );
-        };
-        let host_only = if host_str.starts_with('[') {
-            host_str
-                .split(']')
-                .next()
-                .map(|s| format!("{s}]"))
-                .unwrap_or_default()
-        } else {
-            host_str.split(':').next().unwrap_or("").to_string()
-        };
-        let allowed = host_only.eq_ignore_ascii_case("127.0.0.1")
-            || host_only.eq_ignore_ascii_case("localhost")
-            || host_only == "[::1]";
-        if !allowed {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "PERMISSION_DENIED",
-                "non-loopback Host header rejected",
-            );
-        }
+    let mut hosts = req.headers().get_all(axum::http::header::HOST).iter();
+    if !hosts
+        .next()
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(valid_host)
+        || hosts.next().is_some()
+    {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "PERMISSION_DENIED",
+            "expected one loopback Host",
+        );
     }
-    next.run(req).await
+    if req
+        .headers()
+        .get_all(axum::http::header::AUTHORIZATION)
+        .iter()
+        .nth(1)
+        .is_some()
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "duplicate authorization",
+        );
+    }
+    let _permit = match acquire_concurrency_slot(&state).await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    tokio::time::timeout(state.request_timeout, next.run(req))
+        .await
+        .unwrap_or_else(|_| {
+            json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "REQUEST_TIMEOUT",
+                "request timed out",
+            )
+        })
 }
 
 /// Builds the Axum router with all 8 Slice 1 endpoints.
@@ -131,7 +155,10 @@ pub fn build_router(state: AppState, max_body_bytes: usize) -> Router {
             post(revoke_installation_handler),
         )
         .route("/api/v1/audit", get(list_audit_handler))
-        .layer(axum::middleware::from_fn(enforce_loopback_host))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            guard_request,
+        ))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }
@@ -215,10 +242,6 @@ async fn resolve_handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     if !state.ready.load(Ordering::Acquire) {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -240,22 +263,12 @@ async fn resolve_handler(
     };
 
     let fut = resolve_resource(&state.db_path, &state.writer, &state.inflight, &agent, req);
-    let outcome = match tokio::time::timeout(state.request_timeout, fut).await {
-        Ok(Ok(res)) => res,
-        Ok(Err(_)) => {
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL_ERROR",
-                "internal resolution error",
-            );
-        }
-        Err(_) => {
-            return json_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "REQUEST_TIMEOUT",
-                "resolution request timed out",
-            );
-        }
+    let Ok(outcome) = fut.await else {
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "internal resolution error",
+        );
     };
 
     match outcome {
@@ -277,10 +290,6 @@ async fn get_request_handler(
     headers: HeaderMap,
     Path(request_id): Path<String>,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -381,10 +390,6 @@ async fn get_request_handler(
 }
 
 async fn list_resources_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -437,10 +442,6 @@ async fn register_installation_handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -522,7 +523,7 @@ async fn register_installation_handler(
     let raw_path = req.path.clone();
     let inspect_res = tokio::task::spawn_blocking(move || {
         let canon = canonicalize_installation_path(&raw_path).map_err(|e| (e.code, e.message))?;
-        let passive = inspect_entrypoint_passive(&canon.os_path).map_err(|obs| {
+        let passive = inspect_verified(&canon.os_path, Some(&canon.path_key)).map_err(|obs| {
             (
                 "RESOURCE_UNAVAILABLE",
                 format!("file inspection failed: {}", obs.as_str()),
@@ -605,10 +606,6 @@ async fn handle_authorization_change(
     id: String,
     authorize: bool,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -703,7 +700,14 @@ async fn handle_authorization_change(
             "RESOURCE_UNAVAILABLE",
             "installation not found",
         ),
-        Err(err) => json_error(StatusCode::CONFLICT, "INVALID_REQUEST", err.to_string()),
+        Err(err) if err.0 == "cannot authorize a non-CURRENT installation" => {
+            json_error(StatusCode::CONFLICT, "INVALID_REQUEST", err.0)
+        }
+        Err(_) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "authorization change failed",
+        ),
     }
 }
 
@@ -718,10 +722,6 @@ async fn list_audit_handler(
     headers: HeaderMap,
     Query(query): Query<AuditQuery>,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -775,4 +775,107 @@ async fn list_audit_handler(
             "failed to read audit log",
         ),
     }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn offline_handler_lifecycle() {
+    use crate::authorization::PermissionEffect;
+    use crate::database::{
+        bootstrap_owner, open_and_verify_database, register_agent, set_permission,
+    };
+    use axum::http::header::AUTHORIZATION;
+    fn headers(token: &crate::authentication::SecretToken) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        map.insert(
+            AUTHORIZATION,
+            format!("Bearer {}", token.expose_for_one_time_display())
+                .parse()
+                .unwrap(),
+        );
+        map
+    }
+    async fn body(response: Response, status: u16) -> serde_json::Value {
+        assert_eq!(response.status().as_u16(), status);
+        serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap(),
+        )
+        .unwrap()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::new(dir.path().to_owned(), 0).unwrap();
+    cfg.ensure_runtime_dirs().unwrap();
+    let path = cfg.database_path();
+    let (mut conn, _) = open_and_verify_database(&path).unwrap();
+    let (owner, secret) = bootstrap_owner(&mut conn, "owner").unwrap();
+    let (id, agent) = register_agent(&mut conn, &owner, "offline", AgentRole::Agent).unwrap();
+    set_permission(
+        &mut conn,
+        &owner,
+        &id,
+        Capability::ResourceResolve,
+        "tool:local",
+        PermissionEffect::Allow,
+    )
+    .unwrap();
+    let (writer, join) = WriterHandle::spawn(conn, path.clone(), 32).unwrap();
+    let state = AppState::new(path.clone(), writer, &cfg);
+    state.mark_ready();
+    let tool = dir.path().join("tool.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &tool).unwrap();
+    let req = serde_json::json!({"type":"tool","name":"local","path":tool,"management_type":"EXTERNAL","claimed_version":"1.0.0"});
+    let reg = body(
+        register_installation_handler(
+            State(state.clone()),
+            headers(&secret),
+            req.to_string().into(),
+        )
+        .await,
+        201,
+    )
+    .await;
+    let installation = reg["installation_id"].as_str().unwrap().to_string();
+    body(
+        authorize_installation_handler(
+            State(state.clone()),
+            headers(&secret),
+            Path(installation.clone()),
+        )
+        .await,
+        200,
+    )
+    .await;
+    let request = serde_json::json!({"protocol_version":"1.0","resource":{"type":"tool","name":"local"},"constraints":{"capability":"execute"},"preferences":[],"reason":"offline","idempotency_key":"offline"}).to_string();
+    let first = body(
+        resolve_handler(
+            State(state.clone()),
+            headers(&agent),
+            request.clone().into(),
+        )
+        .await,
+        200,
+    )
+    .await;
+    assert_eq!(first["decision"], "RESOLVED");
+    assert_eq!(first["evidence"]["observed_hash"], reg["baseline_hash"]);
+    body(
+        revoke_installation_handler(State(state.clone()), headers(&secret), Path(installation))
+            .await,
+        200,
+    )
+    .await;
+    let replay = body(
+        resolve_handler(State(state), headers(&agent), request.into()).await,
+        200,
+    )
+    .await;
+    assert_eq!(replay["current_eligibility"], "DENIED");
+    assert!(replay.get("path").is_none());
+    tokio::task::spawn_blocking(move || join.join().unwrap())
+        .await
+        .unwrap();
+    let (_, audit) = open_and_verify_database(&path).unwrap();
+    assert!(audit.entries_checked >= 8);
 }

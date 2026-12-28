@@ -21,6 +21,13 @@ SINGULARITY Slice 1 is a **cooperative local resource registry** on a single Win
 
 1. **`ENTRYPOINT_ONLY` hashing**: Does not hash DLLs, side-by-side libraries, or configs; does not detect pre-baseline malware.
 2. **TOCTOU window**: Files can change between verification and agent execution. Agents should re-check `observed_hash` before launching to narrow (not eliminate) the window.
-3. **Local audit chain**: Detects partial tampering, gaps, or reordering, but **cannot** detect full database rewrite or suffix truncation without an external trusted checkpoint (out of scope for Slice 1).
+3. **Local audit chain**: Detects partial tampering, gaps, or reordering, but **cannot** detect full database rewrite or suffix truncation paired with a matching counter rewrite without an external trusted checkpoint (out of scope for Slice 1).
 4. **SQLite index lookup timing**: `WHERE token_hash = ?` leverages the unique index; `constant_time_eq_32` runs on the fetched 32-byte hash. Local single-user loopback risk is minimal.
-5. **Windows runtime unverified in sandbox**: Native Win32 mutex/path checks and live Kilo tests await execution on Windows 11.
+5. Batas waktu 15 detik meliputi handler dan body setelah header diterima. Thread blocking dan transaksi yang masuk antrean bisa selesai sesudah respons timeout. Batas 32 request tidak menjamin batas total pekerjaan yang tertinggal. Header lambat dan pengiriman balasan berada di luar deadline ini.
+6. Token dicetak sekali saat penerbitan. Gunakan terminal privat tanpa perekaman. Input terminal terbuka ditolak. Environment dan pipe masih dapat terekspos melalui proses turunan, dump atau pengguna setempat. Jangan teruskan token Owner ke daemon.
+7. Registry kooperatif tidak membatasi akses OS di luar API dan CLI. Mutex Local berlaku per sesi Windows. Gunakan satu sesi dan direktori privat. DDL dibandingkan secara ketat kecuali CRLF. Perubahan format DDL manual dapat menolak startup. Replay historis bukan pemeriksaan hash baru.
+
+
+## Verifikasi akhir
+
+Counter sqlite_sequence dan rantai diperiksa dalam snapshot yang sama. Perubahan terkoordinasi tetap membutuhkan checkpoint eksternal tepercaya untuk dideteksi. File dibuka dengan FILE_FLAG_OPEN_REPARSE_POINT dan FILE_SHARE_READ. Identitas handle dicocokkan ulang pada registrasi dan resolve. Periksa ulang hash tepat sebelum menjalankan tool. Jangan gunakan fixture integrasi atau named pipe pengujian sebagai pengelola kredensial produksi. Lihat TEST-REPORT.md untuk batas audit.

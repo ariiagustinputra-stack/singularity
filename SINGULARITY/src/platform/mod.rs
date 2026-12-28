@@ -94,9 +94,9 @@ pub fn validate_windows_path_syntax(raw_path: &str) -> Result<(), PlatformError>
             "device and UNC paths are not supported in Slice 1",
         ));
     }
-    if raw_path.starts_with(r"\\?\") {
+    if let Some(rest) = raw_path.strip_prefix(r"\\?\") {
         // Extended-length local drive paths allowed only for `\\?\C:\...`.
-        let rest = &raw_path[4..];
+
         if !has_ascii_drive_prefix(rest) {
             return Err(PlatformError::new(
                 "UNSUPPORTED_PATH",
@@ -288,10 +288,10 @@ mod windows_impl {
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FileCaseSensitiveInfo, GetFileAttributesW, GetFileInformationByHandle,
         GetFileInformationByHandleEx, GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION,
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_CASE_SENSITIVE_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        INVALID_FILE_ATTRIBUTES, OPEN_EXISTING, VOLUME_NAME_DOS,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, INVALID_FILE_ATTRIBUTES,
+        OPEN_EXISTING, VOLUME_NAME_DOS,
     };
     use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
 
@@ -366,6 +366,8 @@ mod windows_impl {
         raw_path: &str,
     ) -> Result<CanonicalPathInfo, PlatformError> {
         let normalized_input = raw_path.replace('/', r"\");
+        // A junction can disappear from the final path returned by Windows.
+        verify_ancestors_safe(&normalized_input)?;
         let wide_input = to_wide(&normalized_input);
 
         // First inspect attributes without following reparse points.
@@ -473,7 +475,7 @@ mod windows_impl {
         })
     }
 
-    fn inspect_open_handle(
+    pub(super) fn inspect_open_handle(
         handle: windows_sys::Win32::Foundation::HANDLE,
     ) -> Result<(String, BY_HANDLE_FILE_INFORMATION, Option<bool>), PlatformError> {
         let mut buf = vec![0u16; 1024];
@@ -535,7 +537,13 @@ mod windows_impl {
             let s = dir.to_string_lossy();
             let wide = to_wide(&s);
             let attrs = unsafe { GetFileAttributesW(wide.as_ptr()) };
-            if attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            if attrs == INVALID_FILE_ATTRIBUTES {
+                return Err(PlatformError::new(
+                    "RESOURCE_UNAVAILABLE",
+                    "cannot inspect ancestor",
+                ));
+            }
+            if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
                 return Err(PlatformError::new(
                     "UNSUPPORTED_PATH",
                     format!(
@@ -544,7 +552,7 @@ mod windows_impl {
                     ),
                 ));
             }
-            if let Ok(true) = query_dir_case_sensitive(dir) {
+            if query_dir_case_sensitive(dir)? {
                 return Err(PlatformError::new(
                     "UNSUPPORTED_PATH",
                     format!(
@@ -577,13 +585,14 @@ mod windows_impl {
                 "could not open directory handle",
             ));
         }
-        let mut info: FILE_CASE_SENSITIVE_INFO = unsafe { std::mem::zeroed() };
+        // Win32 FILE_CASE_SENSITIVE_INFO contains one ULONG Flags.
+        let mut flags = 0u32;
         let ok = unsafe {
             GetFileInformationByHandleEx(
                 handle,
                 FileCaseSensitiveInfo,
-                (&mut info as *mut FILE_CASE_SENSITIVE_INFO).cast(),
-                std::mem::size_of::<FILE_CASE_SENSITIVE_INFO>() as u32,
+                (&mut flags as *mut u32).cast(),
+                std::mem::size_of_val(&flags) as u32,
             )
         };
         unsafe {
@@ -595,7 +604,7 @@ mod windows_impl {
                 "FileCaseSensitiveInfo not supported on this filesystem",
             ));
         }
-        Ok((info.Flags & 0x1) != 0)
+        Ok((flags & 0x1) != 0)
     }
 }
 
@@ -720,4 +729,23 @@ mod unix_impl {
             file_identity_note,
         })
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn matches_open_file(file: &std::fs::File, expected: &str) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    };
+    let Ok((path, info, _)) = windows_impl::inspect_open_handle(file.as_raw_handle()) else {
+        return false;
+    };
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    info.nNumberOfLinks == 1
+        && info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) == 0
+        && format!(
+            "win:{:08x}:{index:016x}:{}",
+            info.dwVolumeSerialNumber,
+            path.to_ascii_lowercase()
+        ) == expected
 }

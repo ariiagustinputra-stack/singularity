@@ -1,0 +1,6 @@
+RUN-001 / Windows x64
+Jalankan dalam sandbox Windows yang telah memblokir jaringan, tanpa mengubah kebijakan host.
+Dari crate setelah build release dan pengisian cache Cargo, gunakan TEMP privat di volume lokal.
+rustc --edition 2021 scripts/verify_offline.rs -o target/verify_offline.exe
+target/verify_offline.exe
+Program mewajibkan WSAEACCES 10013 untuk socket uji. Ia menguji CLI release tanpa environment pengguna, lalu handler Rust langsung dalam proses tanpa transport. Uji loopback asli berjalan terpisah melalui verify_native.py. Jangan menjalankan uji AI di lingkungan offline.

@@ -1,3 +1,5 @@
+#[path = "audit_tests.rs"]
+mod audit_tests;
 #[path = "contracts.rs"]
 mod contracts;
 use super::*;
@@ -23,7 +25,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let mut db = Connection::open_in_memory().unwrap();
+        Self::using(Connection::open_in_memory().unwrap())
+    }
+    fn using(mut db: Connection) -> Self {
         db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
         apply_or_verify_migrations(&mut db).unwrap();
         let (oid, token) = bootstrap_owner(&mut db, "Axell").unwrap();
@@ -514,7 +518,12 @@ fn sensitive_local_consent_is_revision_specific_and_export_forbidden() {
             },
             class,
         };
-        f.grant(&mut p, &remote, r, &[Permission::Read, Permission::Export]);
+        f.grant(
+            &mut p,
+            &remote,
+            r,
+            &[Permission::Read, Permission::Search, Permission::Export],
+        );
         let q = Request {
             revision: r,
             action: Action::Export(Export::screened(dst, View::Metadata, b"title", 0)),

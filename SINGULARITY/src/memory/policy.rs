@@ -4,6 +4,12 @@ use crate::authentication::{
 };
 use crate::config::now_unix_ms;
 use rusqlite::Connection;
+use std::time::{Duration, Instant};
+
+// A live SQLite statement can pin an old WAL snapshot even in autocommit.
+fn fresh_reader(db: &Connection) -> bool {
+    db.is_autocommit() && !db.is_busy()
+}
 use std::collections::{HashMap, HashSet};
 
 /// Deliberately indistinguishable failures to avoid existence and role oracles.
@@ -23,7 +29,18 @@ struct Enrollment {
 }
 
 /// Non-cloneable, one use, tied to this policy generation and exact request.
+///
+/// ```compile_fail,E0382
+/// use singularity::memory::Approval;
+/// fn replay(proof: Approval) {
+///     drop(proof);
+///     drop(proof);
+/// }
+/// ```
 pub struct Approval {
+    owner_proof: [u8; 32],
+    issued_ms: i64,
+    issued: Instant,
     epoch: Uuid,
     binding: Binding,
     request: Request,
@@ -44,7 +61,7 @@ pub struct Policy<'db> {
 
 impl<'db> Policy<'db> {
     pub fn new(db: &'db Connection, owner: &SecretToken) -> Result<Self, Denied> {
-        if !db.is_autocommit() {
+        if !fresh_reader(db) {
             return Err(Denied);
         }
         let account = authenticate_owner(db, owner).map_err(|_| Denied)?;
@@ -60,11 +77,11 @@ impl<'db> Policy<'db> {
     }
 
     fn require_owner(&self, token: &SecretToken) -> Result<(), Denied> {
+        if self.quarantined || !fresh_reader(self.db) {
+            return Err(Denied);
+        }
         let account = authenticate_owner(self.db, token).map_err(|_| Denied)?;
-        if self.quarantined
-            || !self.db.is_autocommit()
-            || ActorId::parse(&account.id).map_err(|_| Denied)? != self.owner
-        {
+        if ActorId::parse(&account.id).map_err(|_| Denied)? != self.owner {
             return Err(Denied);
         }
         Ok(())
@@ -201,6 +218,7 @@ impl<'db> Policy<'db> {
         byte_limit: u64,
     ) -> Result<Approval, Denied> {
         self.require_owner(owner)?;
+        let issued = Instant::now();
         let now = now_unix_ms();
         if now <= 0
             || expires_ms <= now
@@ -225,6 +243,9 @@ impl<'db> Policy<'db> {
             }
         }
         Ok(Approval {
+            owner_proof: owner.sha256(),
+            issued_ms: now,
+            issued,
             epoch: self.epoch,
             binding,
             request,
@@ -265,7 +286,7 @@ impl<'db> Policy<'db> {
         request: Request,
         approval: Option<Approval>,
     ) -> Result<Decision, Denied> {
-        if self.quarantined || !self.db.is_autocommit() {
+        if self.quarantined || !fresh_reader(self.db) {
             return Err(Denied);
         }
         let account = authenticate_token(self.db, credentials.actor).map_err(|_| Denied)?;
@@ -282,20 +303,54 @@ impl<'db> Policy<'db> {
             return Err(Denied);
         }
         let r = request.revision;
-        let now = now_unix_ms();
         if !self.in_scope(b, r.scope)
             || r.owner != self.owner
             || r.parent == Some(r.id)
             || r.origin.recorded_ms <= 0
-            || r.origin.recorded_ms > now
         {
             return Err(Denied);
         }
 
+        let now;
+        let consent = if let Some(a) = approval {
+            if a.epoch != self.epoch || a.binding != b || a.request != request {
+                return Err(Denied);
+            }
+            // Check issuer and recipient together in one current SQLite snapshot.
+            let valid: bool = self
+                .db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1 AND role='OWNER'
+                 AND status='ACTIVE' AND token_hash=?2)
+                 AND EXISTS(SELECT 1 FROM agents WHERE id=?3 AND role=?4
+                 AND status='ACTIVE' AND token_hash=?5)",
+                    rusqlite::params![
+                        self.owner.uuid().to_string(),
+                        a.owner_proof.as_slice(),
+                        account.id,
+                        if is_owner { "OWNER" } else { "AGENT" },
+                        client.actor_proof.as_slice()
+                    ],
+                    |row| row.get(0),
+                )
+                .map_err(|_| Denied)?;
+            now = now_unix_ms();
+            if !valid
+                || now < a.issued_ms
+                || now >= a.expires_ms
+                || a.issued.elapsed() >= Duration::from_millis((a.expires_ms - a.issued_ms) as u64)
+            {
+                return Err(Denied);
+            }
+            true
+        } else {
+            now = now_unix_ms();
+            false
+        };
+        if now < r.origin.recorded_ms {
+            return Err(Denied);
+        }
         let permit = |p| self.allowed(b, r.scope, Some(r.entry), p, now);
-        let consent = approval.is_some_and(|a| {
-            a.epoch == self.epoch && a.binding == b && a.request == request && now < a.expires_ms
-        });
         if r.scope.class == Classification::Sensitive && !consent {
             return Err(Denied);
         }
@@ -369,7 +424,8 @@ impl<'db> Policy<'db> {
                 Ok(Decision::ProposalOnly)
             }
             Action::ProposeUpdate
-                if r.state == State::Active
+                if local
+                    && r.state == State::Active
                     && permit(Permission::Read)
                     && permit(Permission::Update)
                     && (r.kind != Kind::OwnerPreference || is_owner) =>

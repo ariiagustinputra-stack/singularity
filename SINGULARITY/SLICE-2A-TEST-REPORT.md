@@ -1,5 +1,7 @@
 # Laporan verifikasi lokal Slice 2A
 
+Hasil historis checkpoint `538211b`. Gunakan [audit final pra-merge](SLICE-2A-AUDIT.md) untuk hasil setelah perbaikan.
+
 Branch `feature/slice-2a-memory-foundation` dari main `73258a75b0f9412179ae3471430823e7e5940263`. Windows 11 24H2 build 26100, x86_64-pc-windows-msvc, Rust 1.99.0, Python 3.12. Paket kebijakan disetujui Axell hanya untuk 2A. [Kontrak, matriks izin dan ancaman](MEMORY-2A.md) serta [kriteria resmi](SLICE-2.md).
 
 ## Hasil 5 dari 5

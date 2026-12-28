@@ -224,8 +224,6 @@ pub fn register_installation_in_tx(
         .optional()
         .map_err(|e| DatabaseError(e.to_string()))?;
 
-    let mut superseded_id: Option<String> = None;
-
     if let Some((
         old_id,
         old_res_id,
@@ -276,7 +274,7 @@ pub fn register_installation_in_tx(
         )
         .map_err(|e| DatabaseError(format!("failed to supersede existing installation: {e}")))?;
 
-        superseded_id = Some(old_id);
+        let superseded_id = Some(old_id);
 
         insert_installation_row(&tx, &new_id, &resource_id, &input, now)?;
 

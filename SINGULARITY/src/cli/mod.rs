@@ -275,11 +275,22 @@ async fn cmd_serve(config: &AppConfig) -> Result<(), String> {
 
     // Ensure the writer actor thread drains all committed requests and closes SQLite cleanly
     // before the single-instance mutex is released.
-    let _ = tokio::task::spawn_blocking(move || writer_join.join()).await;
+    tokio::task::spawn_blocking(move || writer_join.join())
+        .await
+        .map_err(|_| "writer shutdown task failed")?
+        .map_err(|_| "writer actor panicked")?;
     serve_result
 }
 
 async fn shutdown_signal() {
+    #[cfg(windows)]
+    if let Ok(mut signal) = tokio::signal::windows::ctrl_break() {
+        tokio::select! {
+            _ = signal.recv() => (),
+            _ = tokio::signal::ctrl_c() => (),
+        }
+        return;
+    }
     let _ = tokio::signal::ctrl_c().await;
 }
 

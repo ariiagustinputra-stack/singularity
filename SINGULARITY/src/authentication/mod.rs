@@ -248,7 +248,12 @@ pub fn read_token_securely(prompt: &str) -> Result<SecretToken, AuthError> {
             return SecretToken::from_raw(env_tok);
         }
     }
-    use std::io::Write;
+    use std::io::{IsTerminal, Write};
+    if std::io::stdin().is_terminal() {
+        return Err(AuthError::Internal(
+            "interactive token echo disabled; use SINGULARITY_TOKEN or piped stdin".into(),
+        ));
+    }
     eprint!("{prompt}: ");
     let _ = std::io::stderr().flush();
     let mut line = String::new();

@@ -62,3 +62,41 @@ fn win_hardlink_alias_is_rejected() {
     assert!(canonicalize_installation_path(&original.to_string_lossy()).is_err());
     assert!(canonicalize_installation_path(&hardlink.to_string_lossy()).is_err());
 }
+
+#[test]
+fn win_rejects_junction_before_canonicalization() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir(dir.path().join("target")).unwrap();
+    fs::write(dir.path().join("target/tool.exe"), b"fixture").unwrap();
+    assert!(std::process::Command::new("cmd.exe")
+        .current_dir(dir.path())
+        .args(["/D", "/C", "mklink", "/J", "alias", "target"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(
+        canonicalize_installation_path(&dir.path().join("alias/tool.exe").to_string_lossy())
+            .is_err()
+    );
+}
+
+#[test]
+fn locked_file_is_unreadable_until_released() {
+    use singularity::integrity::{compute_file_sha256, IntegrityObservation};
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("locked.exe");
+    fs::write(&file, b"locked").unwrap();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&file)
+        .unwrap();
+    assert!(matches!(
+        compute_file_sha256(&file),
+        Err(IntegrityObservation::Unreadable)
+    ));
+    drop(lock);
+    assert!(compute_file_sha256(&file).is_ok());
+}

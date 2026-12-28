@@ -568,7 +568,7 @@ pub async fn build_replay_response(
     .map_err(|e| DatabaseError(e.to_string()))?;
 
     if !permitted {
-        let _ = writer
+        writer
             .record_audit_event(
                 Some(agent.id.clone()),
                 "resolution.replay_denied".to_string(),
@@ -577,7 +577,7 @@ pub async fn build_replay_response(
                     "reason": "PERMISSION_DENIED"
                 }),
             )
-            .await;
+            .await?;
         return Ok(ResolveApiResult::ReplayDenied(ReplayDeniedResponse {
             request_id: stored.id,
             replayed: true,
@@ -655,7 +655,7 @@ pub async fn build_replay_response(
     };
 
     if let Some(reason) = deny_reason {
-        let _ = writer
+        writer
             .record_audit_event(
                 Some(agent.id.clone()),
                 "resolution.replay_denied".to_string(),
@@ -665,7 +665,7 @@ pub async fn build_replay_response(
                     "reason": reason
                 }),
             )
-            .await;
+            .await?;
         return Ok(ResolveApiResult::ReplayDenied(ReplayDeniedResponse {
             request_id: stored.id,
             replayed: true,
@@ -1363,7 +1363,7 @@ pub async fn resolve_resource(
 /// 1. Stable release over prerelease.
 /// 2. Higher compatible version over lower.
 /// 3. Management type preference (`managed_first` or `external_first`).
-/// Note: UUID is deliberately NOT used here so equal candidates trigger AMBIGUOUS_RESOURCE.
+///    Note: UUID is deliberately NOT used here so equal candidates trigger AMBIGUOUS_RESOURCE.
 fn compare_candidates(a: &EligibleCandidate, b: &EligibleCandidate, pref: Preference) -> Ordering {
     // 1. Stable > prerelease.
     match (a.parsed_version.is_stable(), b.parsed_version.is_stable()) {

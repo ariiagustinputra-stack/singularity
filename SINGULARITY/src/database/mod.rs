@@ -141,7 +141,7 @@ pub fn list_application_tables(conn: &Connection) -> Result<BTreeSet<String>, Da
     let mut stmt = conn
         .prepare(
             "SELECT name FROM sqlite_master
-             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
              ORDER BY name ASC",
         )
         .map_err(|e| DatabaseError(format!("failed to inspect sqlite_master: {e}")))?;
@@ -165,6 +165,37 @@ pub fn verify_exact_application_tables(conn: &Connection) -> Result<(), Database
         return Err(DatabaseError(format!(
             "application table set mismatch: expected {expected:?}, found {actual:?}"
         )));
+    }
+    Ok(())
+}
+
+// Compare the live DDL with SQLite's own representation of the pinned migration.
+fn verify_schema(conn: &Connection) -> Result<(), DatabaseError> {
+    fn definitions(db: &Connection) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = db.prepare(
+            "SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name",
+        )?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+    verify_exact_application_tables(conn)?;
+    let inspect =
+        |err: rusqlite::Error| DatabaseError(format!("schema verification failed: {err}"));
+    let reference = Connection::open_in_memory().map_err(inspect)?;
+    reference
+        .execute_batch(MIGRATION_0001_SQL)
+        .map_err(inspect)?;
+    let versions: i64 = conn
+        .query_row("SELECT count(*) FROM schema_migrations", [], |row| {
+            row.get(0)
+        })
+        .map_err(inspect)?;
+    if versions != 1
+        || definitions(conn).map_err(inspect)? != definitions(&reference).map_err(inspect)?
+    {
+        return Err(DatabaseError(
+            "live schema differs from migration 0001".into(),
+        ));
     }
     Ok(())
 }
@@ -204,7 +235,7 @@ pub fn apply_or_verify_migrations(conn: &mut Connection) -> Result<(), DatabaseE
                         MIGRATION_0001_VERSION
                     )));
                 }
-                verify_exact_application_tables(conn)?;
+                verify_schema(conn)?;
                 return Ok(());
             }
             None => {
@@ -244,7 +275,7 @@ pub fn apply_or_verify_migrations(conn: &mut Connection) -> Result<(), DatabaseE
     )
     .map_err(|e| DatabaseError(format!("failed to record migration 0001: {e}")))?;
 
-    verify_exact_application_tables(&tx)?;
+    verify_schema(&tx)?;
 
     tx.commit()
         .map_err(|e| DatabaseError(format!("failed to commit migration 0001: {e}")))?;

@@ -513,6 +513,15 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
     let (st_host, _) =
         http_call_with_host(port, "evil.example:47891", "GET", "/health", None, None).await;
     assert_eq!(st_host, 403);
+    for bad in [
+        "[::1].evil",
+        "localhost:bad",
+        "localhost:65536",
+        "localhost\r\nHost: localhost",
+    ] {
+        let (status, _) = http_call_with_host(port, bad, "GET", "/health", None, None).await;
+        assert_eq!(status, 403);
+    }
 
     // RUN-004: Health minimal response.
     let (st, health_body) = http_call(port, "GET", "/health", None, None).await;
@@ -688,8 +697,11 @@ async fn full_resolution_ambiguity_replay_host_guard_and_concurrency() {
     drop(guard1);
 
     server.abort();
+    let _ = server.await;
     drop(writer);
-    let _ = writer_join.join();
+    tokio::task::spawn_blocking(move || writer_join.join().unwrap())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -795,10 +807,14 @@ async fn auth_003_005_009_and_run_005_gateway_rbac_and_readiness() {
     assert_eq!(st_ok, 200);
     assert!(list_body.contains("demo"));
     assert!(!list_body.contains("secret"));
+    drop(state);
 
     server.abort();
+    let _ = server.await;
     drop(writer);
-    let _ = writer_join.join();
+    tokio::task::spawn_blocking(move || writer_join.join().unwrap())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -900,6 +916,8 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
     };
 
     // IDEM-001 & IDEM-004: Replay preserves request_id and checked_at.
+    let held = std::fs::File::open(&f_a).unwrap();
+    std::fs::rename(&f_a, f_a.with_extension("held")).unwrap();
     let second = resolve_resource(
         &h.config.database_path(),
         &writer,
@@ -918,6 +936,8 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
         other => panic!("expected replayed RESOLVED, got {other:?}"),
     }
 
+    drop(held);
+    std::fs::rename(f_a.with_extension("held"), &f_a).unwrap();
     // RES-018: Decision snapshot persisted in requests table.
     let snap_str: String = reader
         .query_row(
@@ -1097,7 +1117,9 @@ async fn reg_003_005_006_010_012_int_003_012_and_idem_001_004_007_008() {
     assert!(audit_actions.contains("resolution.decided"));
 
     drop(writer);
-    let _ = writer_join.join();
+    tokio::task::spawn_blocking(move || writer_join.join().unwrap())
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1309,7 +1331,9 @@ async fn res_004_006_007_008_009_017_ranking_and_ambiguity() {
     ));
 
     drop(writer);
-    let _ = writer_join.join();
+    tokio::task::spawn_blocking(move || writer_join.join().unwrap())
+        .await
+        .unwrap();
 }
 
 #[test]
@@ -1359,4 +1383,111 @@ fn int_007_passive_pe_header_architecture_parse() {
         singularity::integrity::inspect_entrypoint_passive(&pe_path).expect("passive inspect");
     assert_eq!(info.architecture, Architecture::X86_64);
     assert!(info.metadata_version.is_none());
+}
+
+#[test]
+fn startup_rejects_schema_drift() {
+    for change in [
+        "DROP TRIGGER audit_no_delete",
+        "DROP INDEX ix_installations_resource",
+        "CREATE TABLE sqliteXhidden(id INTEGER)",
+        "DROP TRIGGER requests_no_update; CREATE TRIGGER requests_no_update BEFORE UPDATE ON requests BEGIN SELECT 1; END",
+    ] {
+        let h = TestHarness::new();
+        let mut db = h.open_writer();
+        db.execute_batch(change).expect("alter test schema");
+        assert!(apply_or_verify_migrations(&mut db).is_err(), "{change}");
+    }
+}
+
+#[tokio::test]
+async fn deadline_covers_incomplete_registration_body() {
+    use std::time::Duration;
+    let h = TestHarness::new();
+    let (writer, join) = h.spawn_writer();
+    let mut state = AppState::new(h.config.database_path(), writer, &h.config);
+    state.request_timeout = Duration::from_millis(150);
+    state.mark_ready();
+    let app = build_router(state, h.config.max_body_bytes);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream.write_all(b"POST /api/v1/installations HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\nConnection: close\r\n\r\n{").await.unwrap();
+    let mut buf = [0; 2048];
+    let n = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(buf[..n].starts_with(b"HTTP/1.1 503"));
+    drop(stream);
+    task.abort();
+    let _ = task.await;
+    tokio::task::spawn_blocking(move || join.join().unwrap())
+        .await
+        .unwrap();
+}
+
+#[test]
+fn revocation_between_hash_and_commit_prevents_stale_resolution() {
+    use singularity::resolver::{
+        commit_resolution_in_tx, CandidateFactExpectation, CommitResolutionInput,
+        CommitResolutionOutcome,
+    };
+    let h = TestHarness::new();
+    let (agent_id, _) = h.make_agent("race");
+    h.grant(
+        &agent_id,
+        Capability::ResourceResolve,
+        "runtime:python",
+        PermissionEffect::Allow,
+    );
+    let file = h.create_fake_tool("race.exe", b"original");
+    let id = h.register_tool("runtime", "python", "3.12", &file, ManagementType::External);
+    h.authorize(&id);
+    let (hash, _) = compute_file_sha256(&file).unwrap();
+    let input = CommitResolutionInput {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        agent_id,
+        idempotency_key: "race".into(),
+        payload_hash: [0; 32],
+        canonical_payload: "{}".into(),
+        resource_scope: "runtime:python".into(),
+        decision: Decision::Resolved,
+        installation_id: Some(id.clone()),
+        checked_at: Some(now_unix_ms()),
+        decision_snapshot: serde_json::json!({}),
+        policy_version: 1,
+        policy_hash: [0; 32],
+        expected_candidate: Some(CandidateFactExpectation {
+            installation_id: id.clone(),
+            lifecycle_status: "CURRENT".into(),
+            authorization_status: "AUTHORIZED".into(),
+            baseline_hash: hash,
+        }),
+        audit_mismatch_events: vec![],
+    };
+    h.revoke(&id);
+    let mut db = h.open_writer();
+    assert!(matches!(
+        commit_resolution_in_tx(&mut db, input.clone()).unwrap(),
+        CommitResolutionOutcome::StateChangedRetry
+    ));
+    let count = || {
+        h.open_reader()
+            .query_row("SELECT count(*) FROM requests", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(count(), 0);
+    h.authorize(&id);
+    db.execute_batch("CREATE TEMP TRIGGER fail_decision BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'test audit failure'); END;").unwrap();
+    assert!(commit_resolution_in_tx(&mut db, input.clone()).is_err());
+    assert_eq!(count(), 0);
+    db.execute_batch("DROP TRIGGER fail_decision").unwrap();
+    assert!(matches!(
+        commit_resolution_in_tx(&mut db, input).unwrap(),
+        CommitResolutionOutcome::Committed
+    ));
+    assert_eq!(count(), 1);
+    verify_audit_chain(&db).unwrap();
 }

@@ -268,25 +268,23 @@ impl VersionConstraint {
                 (VersionOp::Gte, r)
             } else if let Some(r) = clause_str.strip_prefix("<=") {
                 (VersionOp::Lte, r)
-            } else if let Some(r) = clause_str.strip_prefix("==") {
+            } else if clause_str.starts_with("==") {
                 return Err(VersionError::Unsupported(
                     "operator '==' is not supported in Slice 1; use '='".to_string(),
                 ));
-            } else if let Some(r) = clause_str.strip_prefix("!=") {
+            } else if clause_str.starts_with("!=") {
                 return Err(VersionError::Unsupported(
                     "operator '!=' is not supported in Slice 1".to_string(),
                 ));
-            } else if let Some(r) = clause_str.strip_prefix("~=") {
+            } else if clause_str.starts_with("~=") {
                 return Err(VersionError::Unsupported(
                     "operator '~=' is not supported in Slice 1".to_string(),
                 ));
-            } else if let Some(r) = clause_str.strip_prefix('~') {
-                let _ = r;
+            } else if clause_str.starts_with('~') {
                 return Err(VersionError::Unsupported(
                     "tilde operator '~' is not supported in Slice 1".to_string(),
                 ));
-            } else if let Some(r) = clause_str.strip_prefix('^') {
-                let _ = r;
+            } else if clause_str.starts_with('^') {
                 return Err(VersionError::Unsupported(
                     "caret operator '^' is not supported in Slice 1".to_string(),
                 ));

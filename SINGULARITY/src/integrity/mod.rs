@@ -246,7 +246,7 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
         _ => Architecture::Unknown,
     };
 
-    if opt_header_size < 96 || opt_header_size > 4096 || num_sections == 0 || num_sections > 96 {
+    if !(96..=4096).contains(&opt_header_size) || num_sections == 0 || num_sections > 96 {
         return (arch, None, "UNAVAILABLE_NO_RESOURCE_DIRECTORY".to_string());
     }
 
@@ -409,7 +409,7 @@ fn extract_rt_version(
 
     let data_rva = read_u32(rsrc, data_entry_off as usize)?;
     let data_size = read_u32(rsrc, data_entry_off as usize + 4)? as usize;
-    if data_size < 92 || data_size > 65536 {
+    if !(92..=65536).contains(&data_size) {
         return None;
     }
 

@@ -78,39 +78,63 @@ fn status_from_u16(code: u16) -> StatusCode {
     StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-async fn enforce_loopback_host(
+fn valid_host(value: &str) -> bool {
+    let (name, suffix) = if let Some(port) = value.strip_prefix("[::1]") {
+        ("[::1]", port)
+    } else {
+        value.split_at(value.find(':').unwrap_or(value.len()))
+    };
+    (name.eq_ignore_ascii_case("localhost") || matches!(name, "127.0.0.1" | "[::1]"))
+        && (suffix.is_empty()
+            || suffix.strip_prefix(':').is_some_and(|port| {
+                port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+            }))
+}
+
+async fn guard_request(
+    State(state): State<AppState>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    if let Some(host_val) = req.headers().get(axum::http::header::HOST) {
-        let Ok(host_str) = host_val.to_str() else {
-            return json_error(
-                StatusCode::BAD_REQUEST,
-                "INVALID_REQUEST",
-                "invalid Host header",
-            );
-        };
-        let host_only = if host_str.starts_with('[') {
-            host_str
-                .split(']')
-                .next()
-                .map(|s| format!("{s}]"))
-                .unwrap_or_default()
-        } else {
-            host_str.split(':').next().unwrap_or("").to_string()
-        };
-        let allowed = host_only.eq_ignore_ascii_case("127.0.0.1")
-            || host_only.eq_ignore_ascii_case("localhost")
-            || host_only == "[::1]";
-        if !allowed {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "PERMISSION_DENIED",
-                "non-loopback Host header rejected",
-            );
-        }
+    let mut hosts = req.headers().get_all(axum::http::header::HOST).iter();
+    if !hosts
+        .next()
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(valid_host)
+        || hosts.next().is_some()
+    {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "PERMISSION_DENIED",
+            "expected one loopback Host",
+        );
     }
-    next.run(req).await
+    if req
+        .headers()
+        .get_all(axum::http::header::AUTHORIZATION)
+        .iter()
+        .nth(1)
+        .is_some()
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "duplicate authorization",
+        );
+    }
+    let _permit = match acquire_concurrency_slot(&state).await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    tokio::time::timeout(state.request_timeout, next.run(req))
+        .await
+        .unwrap_or_else(|_| {
+            json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "REQUEST_TIMEOUT",
+                "request timed out",
+            )
+        })
 }
 
 /// Builds the Axum router with all 8 Slice 1 endpoints.
@@ -131,7 +155,10 @@ pub fn build_router(state: AppState, max_body_bytes: usize) -> Router {
             post(revoke_installation_handler),
         )
         .route("/api/v1/audit", get(list_audit_handler))
-        .layer(axum::middleware::from_fn(enforce_loopback_host))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            guard_request,
+        ))
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .with_state(state)
 }
@@ -215,10 +242,6 @@ async fn resolve_handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     if !state.ready.load(Ordering::Acquire) {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -240,22 +263,12 @@ async fn resolve_handler(
     };
 
     let fut = resolve_resource(&state.db_path, &state.writer, &state.inflight, &agent, req);
-    let outcome = match tokio::time::timeout(state.request_timeout, fut).await {
-        Ok(Ok(res)) => res,
-        Ok(Err(_)) => {
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "INTERNAL_ERROR",
-                "internal resolution error",
-            );
-        }
-        Err(_) => {
-            return json_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "REQUEST_TIMEOUT",
-                "resolution request timed out",
-            );
-        }
+    let Ok(outcome) = fut.await else {
+        return json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "INTERNAL_ERROR",
+            "internal resolution error",
+        );
     };
 
     match outcome {
@@ -277,10 +290,6 @@ async fn get_request_handler(
     headers: HeaderMap,
     Path(request_id): Path<String>,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -381,10 +390,6 @@ async fn get_request_handler(
 }
 
 async fn list_resources_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -437,10 +442,6 @@ async fn register_installation_handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -605,10 +606,6 @@ async fn handle_authorization_change(
     id: String,
     authorize: bool,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,
@@ -718,10 +715,6 @@ async fn list_audit_handler(
     headers: HeaderMap,
     Query(query): Query<AuditQuery>,
 ) -> Response {
-    let _permit = match acquire_concurrency_slot(&state).await {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
     let agent = match authenticate_request(&state, &headers).await {
         Ok(a) => a,
         Err(r) => return r,

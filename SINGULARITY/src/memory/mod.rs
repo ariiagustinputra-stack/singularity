@@ -1,7 +1,8 @@
-//! Slice 2A: transport-neutral contracts and authorization only.
+//! Slice 2A contracts and 2B persistence. Serde encodings are internal storage formats.
 //! Inputs other than credentials originate in the trusted core, never directly in a request.
 mod policy;
 use crate::config::validate_uuid_v4;
+pub use policy::storage;
 pub use policy::{Approval, Credentials, Denied, Policy};
 use uuid::Uuid;
 
@@ -9,6 +10,15 @@ macro_rules! ids {
     ($($name:ident),*) => {$(
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub struct $name(Uuid);
+        impl serde::Serialize for $name {
+            fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error>{s.collect_str(&self.0)}
+        }
+        impl<'de> serde::Deserialize<'de> for $name {
+            fn deserialize<D:serde::Deserializer<'de>>(d:D)->Result<Self,D::Error>{
+                let value=<String as serde::Deserialize>::deserialize(d)?;
+                Self::parse(&value).map_err(serde::de::Error::custom)
+            }
+        }
         impl $name {
             pub fn generate() -> Self { Self(Uuid::new_v4()) }
             pub fn parse(value: &str) -> Result<Self, &'static str> {
@@ -33,7 +43,7 @@ ids!(
 );
 
 /// No session, provider, label, model, working directory or API key participates in identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Binding {
     pub actor: ActorId,
     pub client: ClientId,
@@ -41,14 +51,14 @@ pub struct Binding {
 }
 
 /// Established by the owner at enrollment. Unknown delivery cannot receive data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Delivery {
     Local,
     Forwarding(DestinationId),
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Namespace {
     Owner,
     Agent { project: ProjectId, actor: ActorId },
@@ -56,7 +66,7 @@ pub enum Namespace {
     Shared(SpaceId),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Classification {
     Private,
     Project,
@@ -64,7 +74,7 @@ pub enum Classification {
     Sensitive,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     pub namespace: Namespace,
     pub class: Classification,
@@ -83,7 +93,7 @@ impl Scope {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Decision,
     Fact,
@@ -104,13 +114,13 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     OwnerInput,
     AgentProposal,
     ProjectReference(ProjectId, SourceId),
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Evidence {
     Unverified,
     Verified,
@@ -118,7 +128,7 @@ pub enum Evidence {
     Disputed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Provenance {
     pub source: Source,
     pub author: ActorId,
@@ -127,7 +137,7 @@ pub struct Provenance {
     pub evidence: Evidence,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum State {
     Proposed,
     Active,
@@ -139,7 +149,7 @@ pub enum State {
 }
 
 /// Metadata only. The issuer must obtain the current authoritative revision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Revision {
     pub entry: EntryId,
     pub id: RevisionId,
@@ -180,7 +190,7 @@ impl Revision {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Permission {
     Search,
     Read,
@@ -193,7 +203,7 @@ pub enum Permission {
     Export,
     Admin,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Effect {
     Allow,
     Deny,
@@ -253,6 +263,7 @@ pub enum Action {
     ProposeUpdate,
     Review,
     Delete,
+    Retire(State),
     Share(SpaceId),
     Export(Export),
     Admin,

@@ -2,7 +2,7 @@
 
 Pemilik proyek adalah Axell. Dokumen ini menetapkan prinsip lintas tahap bersama [blueprint AXELL BRAIN asli](public/assets/aistudio/__AXELL_BRAIN_41b3e3bc.txt). Pertahankan Rust, Tokio, Axum loopback, SQLite WAL, Single Writer Actor, reader read-only, keputusan deterministik dan audit append-only. Owner menetapkan batas. Agent mengajukan kebutuhan. Model tidak menentukan keputusan keamanan.
 
-[Kontrak Slice 1](SINGULARITY/SPEC.md) dan migration 0001 tetap berlaku. [Spesifikasi Slice 2](SINGULARITY/SLICE-2.md) memiliki mandat implementasi sebatas 2A. Tahap selanjutnya perlu persetujuan terpisah.
+[Kontrak Slice 1](SINGULARITY/SPEC.md) dan migration 0001 tetap berlaku. [Spesifikasi Slice 2](SINGULARITY/SLICE-2.md) mencakup kontrak 2A dan [penyimpanan 2B](SINGULARITY/MEMORY-2B.md) yang disetujui Axell. Tahap 2C dan seterusnya perlu persetujuan terpisah.
 
 ## Interoperabilitas universal · Persyaratan permanen
 

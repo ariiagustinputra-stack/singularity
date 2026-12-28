@@ -1,7 +1,7 @@
 # SINGULARITY · Spesifikasi teknis Slice 2A–2E
 
 **Versi 1.0 untuk keputusan Axell · 28 Desember 2026**
-Basis [main 73258a7](https://github.com/ariiagustinputra-stack/singularity/commit/73258a75b0f9412179ae3471430823e7e5940263). Dokumen desain final untuk ditinjau. Mandat Axell hanya untuk Slice 2A. Status aktual A-01 sampai A-05 dicatat dalam laporan 2A. Tahap 2B sampai 2E belum diimplementasikan. Nama tabel, kontrak dan ambang di bawah adalah usulan teknis.
+Basis [main 73258a7](https://github.com/ariiagustinputra-stack/singularity/commit/73258a75b0f9412179ae3471430823e7e5940263). Dokumen desain final untuk ditinjau. Mandat Axell mencakup 2A dan 2B. Status 2A dicatat dalam audit 2A. Lihat [implementasi](MEMORY-2B.md) dan [verifikasi lokal](SLICE-2B-TEST-REPORT.md) untuk 2B. Tahap 2C sampai 2E belum diimplementasikan. Nama tabel, kontrak dan ambang di bawah adalah usulan teknis.
 
 ## 1. Audit kesesuaian
 
@@ -184,7 +184,7 @@ Permanen berarti identitas yang dapat dicabut, terikat ke proyek yang disetujui,
 
 ## 8. Status mandat
 
-Axell telah menyetujui mandat 2A dan paket A-05. Migrasi 0002, integrasi permanen dan batas kepercayaan antarproses memerlukan persetujuan terpisah. Mandat ini tidak mencakup perubahan database, integrasi permanen, konfigurasi Agent, kredensial, layanan startup atau implementasi 2B–2E. Rincian kebijakan dan hasil ada di [kontrak](MEMORY-2A.md) dan [laporan](SLICE-2A-TEST-REPORT.md). Persetujuan merge Slice 1 telah dipakai hanya untuk PR #1.
+Axell menyetujui paket A-05, merge 2A lewat PR #2 dan pengembangan lokal 2B termasuk migrasi 0002 pada salinan. Mandat ini tidak mencakup migrasi produksi, integrasi permanen, perubahan kredensial nyata, push, merge 2B atau implementasi 2C–2E. Rincian kebijakan dan hasil ada di [kontrak](MEMORY-2A.md) dan [laporan](SLICE-2A-TEST-REPORT.md). Persetujuan merge Slice 1 telah dipakai hanya untuk PR #1.
 
 ## Interoperabilitas universal · Persyaratan permanen
 

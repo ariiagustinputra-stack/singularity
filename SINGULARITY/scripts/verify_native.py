@@ -71,6 +71,21 @@ if __name__ == "__main__":
         source.write_text('fn main(){std::fs::write(std::env::current_exe().unwrap().with_extension("ran"), b"ran").unwrap();}')
         subprocess.run(["rustc", str(source), "-o", str(probe)], check=True, cwd=root)
         owner = cli("init")[-1]
+        upgrade = sys.argv[1:] == ["--memory-schema"]
+        if upgrade:
+            helper = Path(root) / "test-migration.exe"
+            build = subprocess.check_output(
+                ["cargo", "build", "--locked", "--offline", "--release", "--lib", "--message-format=json"],
+                cwd=exe.parents[2], text=True)
+            native = [arg for line in build.splitlines() for path in json.loads(line).get("linked_paths", [])
+                      for arg in ("-L", path)]
+            subprocess.run(["rustc", "--edition=2021", "-C", "panic=abort", "-C", "lto=thin", "-O", *native,
+                            "-L", f"dependency={exe.parent / 'deps'}", "--extern",
+                            f"singularity={exe.parent / 'libsingularity.rlib'}",
+                            str(Path(__file__).resolve().with_name("verify_migration.rs")),
+                            "-o", str(helper)], check=True, cwd=root)
+            subprocess.run([str(helper)], cwd=root, env=env, input=owner.encode(), check=True)
+            print("PASS isolated upgrade before native CLI/HTTP verification")
         registration = cli("agent", "register", "--name", "native-test", token=owner)
         aid = registration[0].split()[-1]
         old = registration[-1]
@@ -148,9 +163,15 @@ if __name__ == "__main__":
         assert conn.execute("pragma integrity_check").fetchone() == ("ok",)
         assert not conn.execute("pragma foreign_key_check").fetchall()
         assert conn.execute("pragma journal_mode").fetchone() == ("wal",)
-        assert conn.execute("SELECT hex(checksum) FROM schema_migrations").fetchone()[0].lower() == hashlib.sha256(
+        assert conn.execute("SELECT hex(checksum) FROM schema_migrations WHERE version=1").fetchone()[0].lower() == hashlib.sha256(
             (Path(__file__).resolve().parents[1] / "migrations/0001_initial.sql").read_text(encoding="utf8").encode()
         ).hexdigest()
+        assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone() == (2 if upgrade else 1,)
+        if upgrade:
+            migration = Path(__file__).resolve().parents[1] / "migrations/0002_memory.sql"
+            expected = hashlib.sha256(migration.read_text(encoding="utf8").encode()).digest()
+            assert conn.execute("SELECT checksum FROM schema_migrations WHERE version=2").fetchone() == (expected,)
+            assert conn.execute("SELECT count(*) FROM memory_grants").fetchone() == (0,)
         conn.close()
         for secret in [owner, old, agent]:
             assert secret.encode() not in db.read_bytes()

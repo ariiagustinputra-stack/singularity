@@ -1491,3 +1491,29 @@ fn revocation_between_hash_and_commit_prevents_stale_resolution() {
     assert_eq!(count(), 1);
     verify_audit_chain(&db).unwrap();
 }
+
+#[test]
+fn migration_checksum_is_portable_and_legacy_rows_are_preserved() {
+    use sha2::{Digest, Sha256};
+    use singularity::database::{migration_0001_checksum, MIGRATION_0001_SQL};
+    let lf = MIGRATION_0001_SQL.replace("\r\n", "\n");
+    assert_eq!(
+        hex::encode(migration_0001_checksum()),
+        "2c24be8d9b60a8d0efd522f8a2a574a83671b4c168d0f035215d2af783e19d4e"
+    );
+    for sql in [&lf, &lf.replace('\n', "\r\n")] {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(sql).unwrap();
+        let checksum = Sha256::digest(sql.as_bytes()).to_vec();
+        db.execute(
+            "INSERT INTO schema_migrations(version, checksum, applied_at) VALUES(1, ?1, 1)",
+            [&checksum],
+        )
+        .unwrap();
+        apply_or_verify_migrations(&mut db).unwrap();
+        let stored: Vec<u8> = db
+            .query_row("SELECT checksum FROM schema_migrations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, checksum);
+    }
+}

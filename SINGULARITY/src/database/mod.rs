@@ -41,7 +41,7 @@ impl std::error::Error for DatabaseError {}
 
 pub fn migration_0001_checksum() -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(MIGRATION_0001_SQL.as_bytes());
+    hasher.update(MIGRATION_0001_SQL.replace("\r\n", "\n").as_bytes());
     hasher.finalize().into()
 }
 
@@ -175,7 +175,7 @@ fn verify_schema(conn: &Connection) -> Result<(), DatabaseError> {
         let mut stmt = db.prepare(
             "SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type, name",
         )?;
-        let rows = stmt.query_map([], |row| row.get(0))?;
+        let rows = stmt.query_map([], |row| Ok(row.get::<_, String>(0)?.replace("\r\n", "\n")))?;
         rows.collect()
     }
     verify_exact_application_tables(conn)?;
@@ -229,7 +229,12 @@ pub fn apply_or_verify_migrations(conn: &mut Connection) -> Result<(), DatabaseE
                 let stored_arr: [u8; 32] = stored.try_into().map_err(|_| {
                     DatabaseError("stored migration checksum is not 32 bytes".to_string())
                 })?;
-                if stored_arr != expected_checksum {
+                // Earlier Windows checkouts embedded CRLF via include_str!.
+                let legacy = MIGRATION_0001_SQL
+                    .replace("\r\n", "\n")
+                    .replace('\n', "\r\n");
+                let legacy_checksum: [u8; 32] = Sha256::digest(legacy.as_bytes()).into();
+                if stored_arr != expected_checksum && stored_arr != legacy_checksum {
                     return Err(DatabaseError(format!(
                         "migration {} checksum mismatch: refusing startup",
                         MIGRATION_0001_VERSION

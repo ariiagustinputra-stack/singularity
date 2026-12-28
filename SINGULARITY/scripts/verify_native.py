@@ -131,6 +131,9 @@ with tempfile.TemporaryDirectory(prefix="singularity-native-") as root:
     assert conn.execute("pragma integrity_check").fetchone() == ("ok",)
     assert not conn.execute("pragma foreign_key_check").fetchall()
     assert conn.execute("pragma journal_mode").fetchone() == ("wal",)
+    assert conn.execute("SELECT hex(checksum) FROM schema_migrations").fetchone()[0].lower() == hashlib.sha256(
+        (Path(__file__).resolve().parents[1] / "migrations/0001_initial.sql").read_text(encoding="utf8").encode()
+    ).hexdigest()
     conn.close()
     for secret in [owner, old, agent]:
         assert secret.encode() not in db.read_bytes()

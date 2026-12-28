@@ -22,7 +22,7 @@ Core permanent principle:
 
 ## Windows 11 x64
 
-90 PASS, 0 FAIL, 10 BLOCKED (KILO-001 sampai KILO-010), 1 NOT TESTED (RUN-001). Gunakan INSTALL.md untuk instalasi, konfigurasi dan pemecahan masalah. Jalankan py -3.12 scripts/verify_release.py <jalur-log-baru> dari direktori Cargo.toml dengan Rust 1.99.0, rustfmt, Clippy, MSVC dan SDK. Pertahankan Cargo.lock. Lihat CLEANUP.md untuk aset lama.
+Slice 1 terverifikasi lokal pada Windows 11 x64. 101/101 kriteria lulus setelah migrasi yang disetujui Axell. Rust 27/27, SQLite 15/15, Friday Crew dan OpenCode masing-masing 3/3. Lihat TEST-REPORT.md dan FRIDAY-OPENCODE.md. Gunakan INSTALL.md untuk instalasi, konfigurasi dan pemecahan masalah. Jalankan py -3.12 scripts/verify_release.py <jalur-log-baru> dari direktori Cargo.toml dengan Rust 1.99.0, rustfmt, Clippy, MSVC dan SDK. Pertahankan Cargo.lock. Lihat CLEANUP.md untuk aset lama.
 
 ## Documentation Index
 
@@ -34,5 +34,5 @@ Core permanent principle:
 - `ACCEPTANCE-TESTS.md` — Complete 101-item acceptance test matrix
 - `TEST-REPORT.md` — Real executed verification outputs and honest BLOCKED statuses
 - `BUILD-WINDOWS.md` — Lockfile bootstrap and Windows x64 build instructions
-- `KILO-INTEGRATION.md` — Real Windows 11 Kilo Code integration procedure
+- `FRIDAY-OPENCODE.md` — Prosedur Friday Crew dan OpenCode
 - `PROGRESS.md` / `HANDOVER.md` / `CHANGELOG.md` — Project continuity notes

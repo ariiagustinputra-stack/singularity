@@ -36,6 +36,16 @@ assert b"Discovery parity" in log and b"PASS graceful shutdown" in log and log.s
 exe = Path("target/release/singularity.exe").read_bytes()
 offset = struct.unpack_from("<I", exe, 60)[0]
 assert exe[:2] == b"MZ" and exe[offset:offset+6] == b"PE\x00\x00\x64\x86"
+offline = Path(sys.argv[3]).read_bytes()
+assert b"WSAEACCES 10013" in offline and b"PASS offline release CLI" in offline
+assert b"test gateway::offline_handler_lifecycle ... ok" in offline
+clients = []
+for mode, path in zip(("opencode", "friday"), sys.argv[4:6], strict=True):
+    item = Path(path).read_bytes()
+    assert digest(exe).encode() in item and ("PASS "+mode+" all clients").encode() in item
+    for agent in ("Aether", "Orion", "Prime"):
+        assert (mode+" "+agent+" matched request ").encode() in item
+    clients.append(item)
 out = Path(sys.argv[2])
 out.mkdir()
 with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", head + ":SINGULARITY"))) as tar:
@@ -44,18 +54,20 @@ assert source["Cargo.lock"] == git("show", head + ":SINGULARITY/Cargo.lock")
 assert source["Cargo.lock"] == Path("Cargo.lock").read_bytes().replace(b"\r\n", b"\n")
 archive("SINGULARITY-Source.zip", source)
 files = {name: source[name] for name in ("Cargo.lock", "README.md", "INSTALL.md", "LICENSE",
-    "ACCEPTANCE-TESTS.md", "SECURITY.md", "BUILD-WINDOWS.md", "TEST-REPORT.md", "CLEANUP.md")}
+    "ACCEPTANCE-TESTS.md", "SECURITY.md", "BUILD-WINDOWS.md", "TEST-REPORT.md", "CLEANUP.md", "FRIDAY-OPENCODE.md")}
+files["CLIENT-OUTPUT.txt"] = b"\n".join(clients)
+files["OFFLINE-OUTPUT.txt"] = offline
 files["singularity.exe"] = exe
 files["TEST-REPORT.txt"] = source["TEST-REPORT.md"]
 files["TEST-OUTPUT.txt"] = log
 files["BUILD-REPORT.txt"] = (
-    f"SINGULARITY Slice 1 / kandidat lokal Windows x64\nGit {head}\n"
+    f"SINGULARITY Slice 1 / verifikasi lokal Windows x64\nGit {head}\n"
     f"SHA256 executable {digest(exe)}\nSHA256 Cargo.lock {digest(source['Cargo.lock'])}\n"
     "Target x86_64-pc-windows-msvc. Lihat TEST-OUTPUT.txt untuk versi dan hasil.\n"
     "Sumber ZIP berisi subtree SINGULARITY dari commit lokal, tanpa frontend lama.\n"
     "Dari crate pada checkout bersih dengan Python 3.12, Rust sesuai pin, MSVC dan SDK\n"
     "py -3.12 scripts/verify_release.py ../output.log\n"
-    "py -3.12 scripts/package_windows.py ../output.log ../../paket-baru\n"
+    "py -3.12 scripts/package_windows.py ../output.log ../../paket-baru ../../offline.log ../../opencode.log ../../friday.log\n"
     "Direktori tujuan harus baru. Waktu ZIP tetap. Log, jalur dan toolchain dapat mengubah byte antar-build.\n"
 ).encode()
 for name, data in files.items():

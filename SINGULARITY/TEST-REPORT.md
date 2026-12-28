@@ -1,20 +1,27 @@
-# Verifikasi lokal 28 Desember 2026
+# Hasil final Slice 1
 
-Slice 1 belum diterima penuh. 90 PASS, 0 FAIL, 10 BLOCKED (KILO-001 sampai KILO-010), 1 NOT TESTED (RUN-001).
+Slice 1 terverifikasi lokal pada Windows 11 x64. 101/101 kriteria lulus setelah migrasi yang disetujui Axell. Rust 27/27, SQLite 15/15, Friday Crew dan OpenCode masing-masing 3/3. Lihat TEST-REPORT.md dan FRIDAY-OPENCODE.md.
 
-Baseline privat main 00ba7a964f4649daa7ba7fbc23b8da774b657cd7 sama dengan commit audit. Clone bersih, branch takeover/slice-1. Kode teruji fca1b37. Git 2.56.1.windows.2, Windows build 26100 x64, VS 2022 Build Tools, Rust 1.99.0 MSVC, Python 3.12.10. Cargo.lock dan migration 0001 dipertahankan. Toolchain lokal di D:\Project\.slice-rust dan cache offline D:\Project\.offline. PATH hanya untuk proses pengujian.
+Baseline 49ed7dc pada takeover/slice-1. Kode rilis cb62531. Integrasi 8807623. Git lokal dipertahankan. Windows build 26100, VS 2022 Build Tools, Rust 1.99.0 MSVC dan Python 3.12.10.
 
-## Hasil
+| Bukti | Hasil |
+|---|---|
+| TEST-OUTPUT.txt | fmt dan Clippy -D warnings lulus. Discovery 27/27, unit 3, integrasi 18, Windows 6, gagal 0, diabaikan 0. Build release terkunci lulus. |
+| SQLite dan workflow | 15/15 DDL, pemeriksaan urutan workflow lokal lulus. GitHub Actions tidak dijalankan. |
+| Native | Dua siklus daemon, rotasi, mutex, 16 request serentak, HTTP dan CLI, PE konflik, hash, pencabutan, restart, WAL, audit, FK dan integrity_check lulus. |
+| OFFLINE-OUTPUT.txt | Sandbox Windows menolak koneksi socket dengan 10013. CLI release tanpa environment pengguna dan handler asli dalam proses lulus. Transport TCP loopback diuji terpisah di akun biasa. Jaringan host tidak dinonaktifkan. |
+| CLIENT-OUTPUT.txt | Enam sesi AI dengan ID sesuai audit. Lihat FRIDAY-OPENCODE.md. |
+| ACCEPTANCE-TESTS.md | 101 PASS, 0 FAIL, 0 BLOCKED, 0 NOT TESTED. Satu tes dapat mendukung beberapa kriteria. |
 
-- fmt check, Clippy -D warnings, test semua fitur dan target, release --locked lulus. Discovery 23/23, integrasi 17, Windows 6, gagal 0, diabaikan 0. SQLite 15/15 dan skrip urutan workflow lulus. GitHub Actions tidak dijalankan ulang.
-- Uji sandbox awal terhalang socket 10013 dan akses direktori. Pengulangan final memakai akun Windows biasa dan CARGO_NET_OFFLINE=true. Database sementara, init, Owner, rotasi Agent, grant, health, mutex, penolakan token lama dan akses tanpa izin, register, authorize, resolve CLI dan HTTP, 16 request bersamaan, hash Python, konflik versi PE, revoke, replay tanpa path, Ctrl+Break, restart, WAL, integrity_check, foreign_key_check dan audit lulus.
-- Python 3.12.10 memiliki PE 3.12.10150.1013 pada mesin ini. Klaim uji memakai tiga komponen awal versi PE. Probe Rust mencatat eksekusi hanya pada kontrol positif. INT-004 memakai share mode eksklusif. Cakupan token meliputi database uji dan audit, tanpa pemeriksaan forensik semua media.
-- RUN-001 membutuhkan uji jaringan dinonaktifkan pada host terisolasi. Kilo belum terdeteksi. OpenCode terpasang, belum ditemukan model lokal yang tersedia. Belum ada sesi klien AI nyata, termasuk Friday. Verifikasi HTTP dilakukan oleh Python dan CLI. Tidak ada klaim pengujian Kilo.
-- Jalankan dari crate dengan py -3.12 scripts/verify_release.py <jalur-log-baru> setelah Rust, MSVC, SDK dan cache siap. Log final menyertai paket sebagai TEST-OUTPUT.txt. Lihat ACCEPTANCE-TESTS.md untuk pemetaan.
+## Audit per modul
 
-## Temuan dan koreksi
+- main, lib dan config mempertahankan exit status, root eksplisit dan bind IPv4 loopback. Root data harus privat dan tepercaya. Tidak ada jaminan terhadap penggantian folder database oleh akun lokal.
+- authentication dan authorization memakai token acak, hash, pembandingan konstan setelah lookup, role Owner, status aktif dan DENY dominan. Uji rotasi dan akses silang lulus. Timing lookup indeks dan salinan rahasia di memori tetap terbatas perlindungannya.
+- database dan audit memakai WAL, reader query_only, antrean writer dan transaksi atomik. Verifikasi sekarang membaca satu snapshot dan memeriksa urutan dari 1 hingga sqlite_sequence. Counter invalid, overflow atau penghapusan suffix dengan counter utuh ditolak. Tidak ada pemulihan destruktif.
+- registry dan resolver menjaga status CURRENT dan AUTHORIZED, memeriksa kembali fakta sebelum commit, membatasi replay setelah pencabutan dan mengendalikan duplikasi per Agent. Limit tunggu duplikat dapat menghasilkan konflik sementara. Replay adalah bukti historis.
+- canonical, policy dan version mempertahankan JSON ketat, penolakan field dan key ganda, kebijakan terkompilasi, urutan numerik dan preferensi sesudah batas versi. Dua titik asumsi internal adalah serialisasi kebijakan statis dan grup registry yang baru dimasukkan sebelum last_mut.
+- platform dan integrity memvalidasi volume, indeks, jumlah link dan atribut handle yang dibaca. Hash dan PE memakai satu handle dengan share read saja. Uji pergantian identitas meskipun byte sama dan penolakan writer lulus. File masih bisa berubah setelah handle ditutup. DLL dan konfigurasi berada di luar cakupan.
+- gateway dan CLI menerapkan deadline dan sanitasi. Kegagalan database otorisasi kini menghasilkan HTTP 500 generik. Parser chunk mengolah byte sebelum UTF-8 dan memeriksa batas panjang. Pekerjaan blocking dan transaksi yang telah dikirim dapat selesai setelah timeout. Kontrol shutdown diuji dengan Ctrl+Break.
+- Script native dan AI memakai database sementara. Uji offline menggunakan program Rust karena kebijakan PowerShell melarang skrip lokal. Tidak ada perubahan kebijakan sistem.
 
-- Binding windows-sys 0.59 tidak mengekspor FILE_CASE_SENSITIVE_INFO di modul yang diimpor. Buffer Flags mengikuti ABI ULONG. Binding operator yang tidak digunakan diganti starts_with, superseded_id dibuat pada cabang yang membutuhkan. Clippy juga menemukan dua rentang manual PE, pemotongan prefiks dan indentasi dokumentasi.
-- Pemeriksaan direktori sebelum dan sesudah canonicalization menolak junction dan kegagalan inspeksi. Host harus tunggal dan valid. Token interaktif yang sebelumnya bisa terlihat ditolak. Deadline dan semaphore berada di middleware sebelum ekstraksi body. Penutupan tes melepas semua pengirim sebelum join. Kegagalan join writer dan pencatatan replay diteruskan.
-- Startup membandingkan DDL aktif dengan database referensi dalam memori, termasuk trigger, indeks dan constraints. Checksum baru mengikuti LF Git, checksum CRLF lama tetap diterima dengan verifikasi DDL tanpa rewrite. Pencarian administratif menolak ID yang ambigu dengan nama. Tes audit mengembalikan trigger sebelum startup agar benar-benar menguji rantai.
-- Risiko tersisa ada di SECURITY.md. Pemeriksaan terarah dan pengujian ini belum membuktikan ketiadaan seluruh race, kebocoran atau kesalahan pada tiap jalur kode.
+Audit mencakup semua modul Rust Slice 1. Pengujian tidak mengukur cakupan setiap cabang, semua interleaving thread, seluruh kondisi I/O gagal, semua konfigurasi Windows atau jalur Unix. Belum ada pengujian instalasi pada mesin bersih. Paket adalah hasil lokal, tanpa tanda tangan penerbit.

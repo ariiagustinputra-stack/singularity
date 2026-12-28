@@ -1,8 +1,6 @@
 # Slice 1 / 101 kriteria
 
-90 PASS, 0 FAIL, 10 BLOCKED (KILO-001 sampai KILO-010), 1 NOT TESTED (RUN-001).
-
-Bukti lokal Windows 11 x64 pada commit kode fca1b37. Setiap PASS mengacu pada asersi atau prosedur yang dijalankan dalam TEST-OUTPUT.txt. Beberapa kriteria memakai tes yang sama. Seluruh kelompok Kilo menunggu klien asli.
+101 PASS, 0 FAIL, 0 BLOCKED, 0 NOT TESTED. Hasil lokal Windows x64. TEST-OUTPUT.txt memuat hasil perintah. CLIENT-OUTPUT.txt memisahkan jalur OpenCode dan Friday, OFFLINE-OUTPUT.txt mencatat isolasi jaringan. Lihat FRIDAY-OPENCODE.md untuk persetujuan dan batas bukti.
 
 ## A. Authentication (11)
 
@@ -117,7 +115,7 @@ Bukti lokal Windows 11 x64 pada commit kode fca1b37. Setiap PASS mengacu pada as
 
 | Test ID | Requirement | Test Function / Procedure | Source Location | Relevant Assertion | Expected Result | Actual Result | Evidence | Status |
 |---|---|---|---|---|---|---|---|---|
-| RUN-001 | Runs completely offline (runtime) | Manual run with network disabled on Windows 11 | `Cargo.toml` | Zero outbound HTTP/DNS clients compiled into binary | Works offline | Jaringan host tetap aktif | Loopback diuji tanpa mematikan jaringan | NOT TESTED |
+| RUN-001 | Operasi runtime tanpa jaringan | verify_offline.rs dan offline_handler_lifecycle | scripts, src/gateway | WSAEACCES 10013, CLI dan handler asli tanpa jaringan | Operasi lokal berhasil | Init, grant, audit, resolve, revoke dan replay lulus dalam sandbox Windows tanpa koneksi | OFFLINE-OUTPUT.txt | PASS |
 | RUN-002 | Runs with zero AI API key | scripts/verify_native.py | scripts/verify_native.py | Environment terbatas tanpa API key | Works without keys | Environment terbatas tanpa API key | TEST-OUTPUT.txt / verify_native.py | PASS |
 | RUN-003 | Bind only `127.0.0.1` + loopback Host | `full_resolution_ambiguity_replay_host_guard_and_concurrency` | `tests/integration/slice1_acceptance.rs` | `assert_eq!(st_host, 403)` for `Host: evil.example:47891` | Loopback only | Asersi lulus | TEST-OUTPUT.txt / `full_resolution_ambiguity_replay_host_guard_and_concurrency` | PASS |
 | RUN-004 | `/health` minimal output | `full_resolution_ambiguity_replay_host_guard_and_concurrency` | `tests/integration/slice1_acceptance.rs` | `assert_eq!(body, {"status":"ok"})` | `{"status":"ok"}` | Asersi lulus | TEST-OUTPUT.txt / `full_resolution_ambiguity_replay_host_guard_and_concurrency` | PASS |
@@ -130,17 +128,17 @@ Bukti lokal Windows 11 x64 pada commit kode fca1b37. Setiap PASS mengacu pada as
 | RUN-011 | Run native Windows x64 binary | scripts/verify_native.py | scripts/verify_native.py | PE release berjalan dua siklus | Runs cleanly | PE release berjalan dua siklus | TEST-OUTPUT.txt / verify_native.py | PASS |
 | RUN-012 | CLI coordinates with daemon/mutex | scripts/verify_native.py | scripts/verify_native.py | Admin offline ditolak saat daemon aktif, CLI resolve berhasil | Safe coordination | Admin offline ditolak saat daemon aktif, CLI resolve berhasil | TEST-OUTPUT.txt / verify_native.py | PASS |
 
-## H. Real Kilo Code Integration (10)
+## H. Friday dan OpenCode (10)
 
 | Test ID | Requirement | Test Function / Procedure | Source Location | Relevant Assertion | Expected Result | Actual Result | Evidence | Status |
 |---|---|---|---|---|---|---|---|---|
-| KILO-001 | Owner registers real Python/tool | `KILO-INTEGRATION.md` Step 5 / `scripts/run-kilo-demo.ps1` | `scripts/run-kilo-demo.ps1` | CLI outputs installation ID + SHA-256 | Recorded | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-002 | Owner authorizes real tool | `KILO-INTEGRATION.md` Step 5 | `scripts/run-kilo-demo.ps1` | `authorization_status == "AUTHORIZED"` | `AUTHORIZED` | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-003 | Kilo agent identity & permission | `KILO-INTEGRATION.md` Step 3 | `scripts/run-kilo-demo.ps1` | Token issued once; `resource.resolve` granted | Active agent | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-004 | Kilo sends real HTTP/CLI request | `KILO-INTEGRATION.md` Step 6 (real Kilo Code) | `KILO-INTEGRATION.md` | Real Kilo POST `/api/v1/resolve` | Accepted | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-005 | SINGULARITY returns `RESOLVED` | `KILO-INTEGRATION.md` Step 7 | `KILO-INTEGRATION.md` | `decision == "RESOLVED"` | `RESOLVED` | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-006 | Kilo receives real path & evidence | `KILO-INTEGRATION.md` Step 7 | `KILO-INTEGRATION.md` | Response contains real `path` & `ENTRYPOINT_ONLY` hashes | Path + hashes | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-007 | Kilo executes returned binary | `KILO-INTEGRATION.md` Step 7 | `KILO-INTEGRATION.md` | `<returned_path> --version` succeeds | Real output verified | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-008 | Audit contains Kilo decision | `KILO-INTEGRATION.md` Step 8 | `KILO-INTEGRATION.md` | `audit verify` reports valid chain with Kilo event | Found & valid | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-009 | Revocation blocks new Kilo request | `KILO-INTEGRATION.md` Step 9 | `KILO-INTEGRATION.md` | New `idempotency_key` after revoke returns `RESOURCE_UNAVAILABLE` | Rejected | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
-| KILO-010 | Replay after revocation omits path | `KILO-INTEGRATION.md` Step 9 | `KILO-INTEGRATION.md` | Replaying old key returns `DENIED` with no `path` field | `DENIED`, no path | Kilo belum tersedia | Belum ada sesi Kilo | BLOCKED |
+| FO-001 | Owner mendaftarkan Python dan tool nyata | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | HTTP 201 dan SHA-256 independen sama | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-002 | Owner mengotorisasi instalasi | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | Status AUTHORIZED untuk empat instalasi | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-003 | Identitas dan izin independen | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | Tiga ID dan token berbeda, hanya Python dan tool sendiri terlihat, akses silang 403 | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-004 | Klien memanggil HTTP melalui probe lokal | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | Setiap sesi mengembalikan ID permintaan yang sesuai | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-005 | Keputusan RESOLVED | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | Python dan tool masing-masing RESOLVED tanpa replay | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-006 | Path dan bukti hash diterima | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | samefile serta hash aktual, registrasi dan respons cocok | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-007 | Eksekusi hasil resolusi | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | Python -I -S -V dan tool PROBE_OK dijalankan dari path hasil | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-008 | Audit per Agent | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | ID respons sama dengan baris requests dan event resolution.decided milik aktor, rantai valid | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-009 | Pencabutan memblokir permintaan baru | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | Key baru mendapat 404 RESOURCE_UNAVAILABLE tanpa path | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |
+| FO-010 | Replay setelah pencabutan | verify_clients.py opencode dan friday | scripts/verify_clients.py dan scripts/fo_probe.py | ID sama, DENIED dan AUTHORIZATION_REVOKED tanpa path, satu event replay_denied | Lulus kedua jalur | OpenCode PASS, Friday Crew PASS | CLIENT-OUTPUT.txt dan FRIDAY-OPENCODE.md | PASS |

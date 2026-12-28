@@ -10,7 +10,7 @@ import zipfile
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args])
+    return subprocess.check_output(["git", "-C", "..", "-c", "core.autocrlf=false", *args])
 
 
 def digest(data):
@@ -28,7 +28,7 @@ def archive(name, files):
         assert all(z.read(k) == v for k, v in files.items())
 
 
-if not __debug__ or git("status", "--porcelain").strip():
+if not __debug__ or subprocess.check_output(["git", "status", "--porcelain"]).strip():
     raise SystemExit("Requires enabled assertions and clean checkout")
 head = git("rev-parse", "HEAD").decode().strip()
 log = Path(sys.argv[1]).read_bytes()

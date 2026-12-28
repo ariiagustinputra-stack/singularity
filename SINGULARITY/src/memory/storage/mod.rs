@@ -155,8 +155,9 @@ fn load(db: &Connection) -> Result<Policy<'_>> {
     }
     Ok(p)
 }
+mod integrity;
 pub(crate) fn validate(db: &Connection) -> Result<()> {
-    load(db).map(|_| ())
+    integrity::validate(db, load(db)?.owner)
 }
 
 fn space(db: &Connection, scope: Scope) -> Result<String> {
@@ -358,6 +359,25 @@ fn screen(text: &str) -> Result<()> {
             .any(|s| s.len() >= 32),
     )
 }
+fn append_digest(
+    b: Binding,
+    r: &Revision,
+    base: Option<(EntryId, RevisionId)>,
+    text: &str,
+) -> Result<[u8; 32]> {
+    let mut h = Sha256::new();
+    h.update(b"SINGULARITY-MEMORY-APPEND-V1\0");
+    h.update(encode((
+        b,
+        r.scope,
+        r.kind,
+        r.origin.source,
+        base,
+        r.expires_ms,
+        text,
+    ))?);
+    Ok(h.finalize().into())
+}
 fn append(
     p: &Policy<'_>,
     proof: &Proof,
@@ -383,18 +403,7 @@ fn append(
             && input.expires_ms > now,
     )?;
     let s = space(db, input.space)?;
-    let mut h = Sha256::new();
-    h.update(b"SINGULARITY-MEMORY-APPEND-V1\0");
-    h.update(encode((
-        b,
-        input.space,
-        input.kind,
-        input.source,
-        input.base,
-        input.expires_ms,
-        text,
-    ))?);
-    let digest: [u8; 32] = h.finalize().into();
+
     let active = b.actor == p.owner;
     let entry = input.base.map_or_else(EntryId::generate, |v| v.0);
     let mut r = Revision {
@@ -416,6 +425,7 @@ fn append(
     };
     // A proposed write also validates source, author, kind and classification.
     authorize(p, proof, r, Action::Propose, owner)?;
+    let digest = append_digest(b, &r, input.base, text)?;
     let prior:Option<(Vec<u8>,String,String)>=db.query_row(
         "SELECT digest,entry,revision FROM memory_receipts WHERE actor=?1 AND space=?2 AND operation='append' AND retry_key=?3",
         params![id(b.actor)?,s,input.key.to_string()],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;

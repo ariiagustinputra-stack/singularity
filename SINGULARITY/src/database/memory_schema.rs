@@ -132,8 +132,8 @@ pub(crate) fn seal(db: &Connection, actor: &str, event: &str, subject: &str) -> 
     Ok(hex::encode(hash))
 }
 
-// Trusted local high-water mark outside the database backup. A prepared
-// marker admits either side of a crash until the next verified open.
+// An interrupted commit and a rollback after a committed revocation can
+// present identical old bytes. Never authorize the old side of a pending pair.
 fn path(db: &Connection) -> Result<PathBuf> {
     fs::canonicalize(db.path().ok_or_else(denied)?).map_err(|_| denied())
 }
@@ -146,13 +146,34 @@ fn bound(p: &Path, head: &str) -> String {
     h.update(head.as_bytes());
     hex::encode(h.finalize())
 }
+#[cfg(test)]
+thread_local! {
+    static FAULT: std::cell::Cell<(&'static str,bool)> = const {std::cell::Cell::new(("",false))};
+}
+#[cfg(test)]
+fn fault(stage: &str, prepared: bool) -> Result<()> {
+    if FAULT.get() == (stage, prepared) {
+        FAULT.set(("", false));
+        return Err(denied());
+    }
+    Ok(())
+}
 fn replace(p: &Path, contents: &str) -> Result<()> {
+    #[cfg(test)]
+    let prepared = contents.contains(' ');
+    #[cfg(test)]
+    fault("create", prepared)?;
     let temp = p.with_extension(new_uuid_v4());
     let mut f = fs::File::create_new(&temp).map_err(|_| denied())?;
-    f.write_all(contents.as_bytes())
-        .and_then(|_| f.sync_all())
-        .map_err(|_| denied())?;
+    #[cfg(test)]
+    fault("write", prepared)?;
+    f.write_all(contents.as_bytes()).map_err(|_| denied())?;
+    #[cfg(test)]
+    fault("sync", prepared)?;
+    f.sync_all().map_err(|_| denied())?;
     drop(f);
+    #[cfg(test)]
+    fault("rename", prepared)?;
     fs::rename(temp, p).map_err(|_| denied())
 }
 fn marker(db: &Connection, head: &str, finalize: bool) -> Result<()> {
@@ -163,12 +184,13 @@ fn marker(db: &Connection, head: &str, finalize: bool) -> Result<()> {
     if current == expected {
         return Ok(());
     }
-    require(
-        finalize
-            && current
-                .split_once(' ')
-                .is_some_and(|(old, new)| old == expected || new == expected),
-    )?;
+    let (old, new) = current.split_once(' ').ok_or_else(denied)?;
+    require(finalize && new == expected && head != "v1")?;
+    let prior:Option<Vec<u8>>=db.query_row(
+        "SELECT hash FROM audit_log WHERE action='MEMORY_COMMIT' ORDER BY sequence DESC LIMIT 1 OFFSET 1",
+        [],|r|r.get(0)).optional()?;
+    let previous = prior.map(hex::encode).unwrap_or_else(|| "v1".to_owned());
+    require(old == bound(&p, &previous))?;
     replace(&a, &expected)
 }
 pub(crate) fn verify_state(db: &Connection) -> Result<()> {
@@ -230,8 +252,15 @@ pub(crate) fn commit_memory(tx: Transaction<'_>, new: &str) -> Result<()> {
     replace(&a, &format!("{old} {next}"))?;
     #[cfg(test)]
     crash_at("before");
-    // With ambiguous I/O failures keep both outcomes until a verified reopen.
-    tx.commit()?;
+    // A deferred constraint failure can leave the transaction open. Restore
+    // the prior marker only after explicit rollback has succeeded.
+    if tx.execute_batch("COMMIT").is_err() {
+        if !tx.is_autocommit() && tx.rollback().is_ok() {
+            replace(&a, &old)?;
+        }
+        return Err(denied());
+    }
+    drop(tx);
     #[cfg(test)]
     crash_at("after");
     replace(&a, &next)

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "reaudit.rs"]
+mod reaudit;
 use crate::authentication::authenticate_token;
 use crate::memory::{storage::*, *};
 use tempfile::TempDir;
@@ -336,7 +338,15 @@ fn b03_crash_before_and_after_commit() {
             }
             drop(stdin);
             assert_eq!(child.wait().unwrap().code(), Some(73));
-            let db = f.open();
+            let db = if point == "before" && mode != "deny" {
+                // Check old atomic state and require quarantine at the access boundary.
+                for _ in 0..2 {
+                    assert!(open_and_verify_database(&f.c.database_path()).is_err());
+                }
+                open_reader_connection(&f.c.database_path()).unwrap()
+            } else {
+                f.open()
+            };
             inspect(&db).unwrap();
             if mode == "migration" {
                 assert_eq!(version(&db).unwrap(), if point == "before" { 1 } else { 2 });

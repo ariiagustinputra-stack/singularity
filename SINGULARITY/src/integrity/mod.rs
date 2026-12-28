@@ -83,13 +83,44 @@ pub struct PassiveInspection {
 
 /// Computes SHA-256 of a file using streaming buffered reads without executing it.
 pub fn compute_file_sha256(path: &Path) -> Result<([u8; 32], u64), IntegrityObservation> {
-    let mut file = match File::open(path) {
+    hash_open_file(&mut open_entrypoint(path, None)?)
+}
+
+fn open_entrypoint(path: &Path, expected: Option<&str>) -> Result<File, IntegrityObservation> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        options
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = match options.open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(IntegrityObservation::Missing);
         }
         Err(_) => return Err(IntegrityObservation::Unreadable),
     };
+    #[cfg(windows)]
+    if expected.is_some_and(|key| !crate::platform::matches_open_file(&file, key)) {
+        return Err(IntegrityObservation::Mismatch);
+    }
+    #[cfg(not(windows))]
+    if expected.is_some_and(|key| {
+        crate::platform::canonicalize_installation_path(&path.to_string_lossy())
+            .map_or(true, |p| p.path_key != key)
+    }) {
+        return Err(IntegrityObservation::Mismatch);
+    }
+    Ok(file)
+}
+
+fn hash_open_file(file: &mut File) -> Result<([u8; 32], u64), IntegrityObservation> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; HASH_BUFFER_SIZE];
     let mut total: u64 = 0;
@@ -111,8 +142,18 @@ pub fn compute_file_sha256(path: &Path) -> Result<([u8; 32], u64), IntegrityObse
 /// Inspects an entrypoint file passively (SHA-256, PE architecture, optional VS_FIXEDFILEINFO version).
 /// Never executes the file and never loads it as a library.
 pub fn inspect_entrypoint_passive(path: &Path) -> Result<PassiveInspection, IntegrityObservation> {
-    let (sha256, file_size) = compute_file_sha256(path)?;
-    let (architecture, metadata_version, metadata_status) = parse_pe_passive(path);
+    inspect_verified(path, None)
+}
+
+pub(crate) fn inspect_verified(
+    path: &Path,
+    expected: Option<&str>,
+) -> Result<PassiveInspection, IntegrityObservation> {
+    let mut file = open_entrypoint(path, expected)?;
+    let (sha256, file_size) = hash_open_file(&mut file)?;
+    file.rewind()
+        .map_err(|_| IntegrityObservation::Unreadable)?;
+    let (architecture, metadata_version, metadata_status) = parse_pe_passive(&mut file);
     Ok(PassiveInspection {
         sha256,
         architecture,
@@ -127,7 +168,15 @@ pub fn verify_entrypoint_hash(
     path: &Path,
     baseline_hash: &[u8; 32],
 ) -> (IntegrityObservation, Option<[u8; 32]>) {
-    match compute_file_sha256(path) {
+    verify_open_entrypoint(path, baseline_hash, None)
+}
+
+pub(crate) fn verify_open_entrypoint(
+    path: &Path,
+    baseline_hash: &[u8; 32],
+    expected: Option<&str>,
+) -> (IntegrityObservation, Option<[u8; 32]>) {
+    match open_entrypoint(path, expected).and_then(|mut file| hash_open_file(&mut file)) {
         Ok((observed, _)) => {
             if &observed == baseline_hash {
                 (IntegrityObservation::Match, Some(observed))
@@ -192,15 +241,7 @@ fn parse_numeric_prefix(s: &str) -> Option<Vec<u64>> {
 }
 
 /// Pure-Rust passive PE32/PE32+ header & RT_VERSION parser (no unsafe, no execution).
-fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
-    let Ok(mut file) = File::open(path) else {
-        return (
-            Architecture::Unknown,
-            None,
-            "UNAVAILABLE_FILE_OPEN_ERROR".to_string(),
-        );
-    };
-
+fn parse_pe_passive(file: &mut File) -> (Architecture, Option<String>, String) {
     let mut dos = [0u8; 64];
     if file.read_exact(&mut dos).is_err() || &dos[0..2] != b"MZ" {
         return (
@@ -332,7 +373,7 @@ fn parse_pe_passive(path: &Path) -> (Architecture, Option<String>, String) {
         return (arch, None, "UNAVAILABLE_RESOURCE_READ_ERROR".to_string());
     }
 
-    match extract_rt_version(&rsrc_bytes, rsrc_rva, &sections, &mut file) {
+    match extract_rt_version(&rsrc_bytes, rsrc_rva, &sections, file) {
         Some(ver) => (arch, Some(ver), "EXTRACTED_VS_FIXEDFILEINFO".to_string()),
         None => (arch, None, "UNAVAILABLE_NO_VERSION_RESOURCE".to_string()),
     }
@@ -434,4 +475,23 @@ fn extract_rt_version(
         }
     }
     None
+}
+
+#[cfg(windows)]
+#[test]
+fn inspection_checks_open_handle_and_excludes_writers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tool.exe");
+    std::fs::write(&path, b"same").unwrap();
+    let original =
+        crate::platform::canonicalize_installation_path(&path.to_string_lossy()).unwrap();
+    let file = open_entrypoint(&path, Some(&original.path_key)).unwrap();
+    assert!(File::options().write(true).open(&path).is_err());
+    drop(file);
+    std::fs::rename(&path, dir.path().join("old.exe")).unwrap();
+    std::fs::write(&path, b"same").unwrap();
+    assert!(matches!(
+        inspect_verified(&path, Some(&original.path_key)),
+        Err(IntegrityObservation::Mismatch)
+    ));
 }

@@ -21,7 +21,7 @@ use crate::config::{
     DEFAULT_AUDIT_PAGE_SIZE, MAX_AUDIT_PAGE_SIZE, MAX_STRING_LEN,
 };
 use crate::database::{open_reader_connection, DatabaseError, WriterHandle};
-use crate::integrity::inspect_entrypoint_passive;
+use crate::integrity::inspect_verified;
 use crate::platform::canonicalize_installation_path;
 use crate::registry::{list_visible_resources, ManagementType, RegisterInstallationInput};
 use crate::resolver::canonical::deserialize_strict;
@@ -523,7 +523,7 @@ async fn register_installation_handler(
     let raw_path = req.path.clone();
     let inspect_res = tokio::task::spawn_blocking(move || {
         let canon = canonicalize_installation_path(&raw_path).map_err(|e| (e.code, e.message))?;
-        let passive = inspect_entrypoint_passive(&canon.os_path).map_err(|obs| {
+        let passive = inspect_verified(&canon.os_path, Some(&canon.path_key)).map_err(|obs| {
             (
                 "RESOURCE_UNAVAILABLE",
                 format!("file inspection failed: {}", obs.as_str()),
@@ -775,4 +775,107 @@ async fn list_audit_handler(
             "failed to read audit log",
         ),
     }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn offline_handler_lifecycle() {
+    use crate::authorization::PermissionEffect;
+    use crate::database::{
+        bootstrap_owner, open_and_verify_database, register_agent, set_permission,
+    };
+    use axum::http::header::AUTHORIZATION;
+    fn headers(token: &crate::authentication::SecretToken) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        map.insert(
+            AUTHORIZATION,
+            format!("Bearer {}", token.expose_for_one_time_display())
+                .parse()
+                .unwrap(),
+        );
+        map
+    }
+    async fn body(response: Response, status: u16) -> serde_json::Value {
+        assert_eq!(response.status().as_u16(), status);
+        serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap(),
+        )
+        .unwrap()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AppConfig::new(dir.path().to_owned(), 0).unwrap();
+    cfg.ensure_runtime_dirs().unwrap();
+    let path = cfg.database_path();
+    let (mut conn, _) = open_and_verify_database(&path).unwrap();
+    let (owner, secret) = bootstrap_owner(&mut conn, "owner").unwrap();
+    let (id, agent) = register_agent(&mut conn, &owner, "offline", AgentRole::Agent).unwrap();
+    set_permission(
+        &mut conn,
+        &owner,
+        &id,
+        Capability::ResourceResolve,
+        "tool:local",
+        PermissionEffect::Allow,
+    )
+    .unwrap();
+    let (writer, join) = WriterHandle::spawn(conn, path.clone(), 32).unwrap();
+    let state = AppState::new(path.clone(), writer, &cfg);
+    state.mark_ready();
+    let tool = dir.path().join("tool.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &tool).unwrap();
+    let req = serde_json::json!({"type":"tool","name":"local","path":tool,"management_type":"EXTERNAL","claimed_version":"1.0.0"});
+    let reg = body(
+        register_installation_handler(
+            State(state.clone()),
+            headers(&secret),
+            req.to_string().into(),
+        )
+        .await,
+        201,
+    )
+    .await;
+    let installation = reg["installation_id"].as_str().unwrap().to_string();
+    body(
+        authorize_installation_handler(
+            State(state.clone()),
+            headers(&secret),
+            Path(installation.clone()),
+        )
+        .await,
+        200,
+    )
+    .await;
+    let request = serde_json::json!({"protocol_version":"1.0","resource":{"type":"tool","name":"local"},"constraints":{"capability":"execute"},"preferences":[],"reason":"offline","idempotency_key":"offline"}).to_string();
+    let first = body(
+        resolve_handler(
+            State(state.clone()),
+            headers(&agent),
+            request.clone().into(),
+        )
+        .await,
+        200,
+    )
+    .await;
+    assert_eq!(first["decision"], "RESOLVED");
+    assert_eq!(first["evidence"]["observed_hash"], reg["baseline_hash"]);
+    body(
+        revoke_installation_handler(State(state.clone()), headers(&secret), Path(installation))
+            .await,
+        200,
+    )
+    .await;
+    let replay = body(
+        resolve_handler(State(state), headers(&agent), request.into()).await,
+        200,
+    )
+    .await;
+    assert_eq!(replay["current_eligibility"], "DENIED");
+    assert!(replay.get("path").is_none());
+    tokio::task::spawn_blocking(move || join.join().unwrap())
+        .await
+        .unwrap();
+    let (_, audit) = open_and_verify_database(&path).unwrap();
+    assert!(audit.entries_checked >= 8);
 }

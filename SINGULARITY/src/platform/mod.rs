@@ -475,7 +475,7 @@ mod windows_impl {
         })
     }
 
-    fn inspect_open_handle(
+    pub(super) fn inspect_open_handle(
         handle: windows_sys::Win32::Foundation::HANDLE,
     ) -> Result<(String, BY_HANDLE_FILE_INFORMATION, Option<bool>), PlatformError> {
         let mut buf = vec![0u16; 1024];
@@ -729,4 +729,23 @@ mod unix_impl {
             file_identity_note,
         })
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn matches_open_file(file: &std::fs::File, expected: &str) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    };
+    let Ok((path, info, _)) = windows_impl::inspect_open_handle(file.as_raw_handle()) else {
+        return false;
+    };
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    info.nNumberOfLinks == 1
+        && info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) == 0
+        && format!(
+            "win:{:08x}:{index:016x}:{}",
+            info.dwVolumeSerialNumber,
+            path.to_ascii_lowercase()
+        ) == expected
 }

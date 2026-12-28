@@ -366,6 +366,21 @@ pub fn bootstrap_owner(
     Ok((owner_id, token))
 }
 
+// Older databases may contain an agent named after another agent's UUID.
+fn reject_ambiguous_agent(conn: &Connection, selector: &str) -> Result<(), DatabaseError> {
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM agents WHERE id = ?1 OR name = ?1",
+            [selector],
+            |row| row.get(0),
+        )
+        .map_err(|e| DatabaseError(e.to_string()))?;
+    if count > 1 {
+        return Err(DatabaseError("ambiguous agent name or ID".into()));
+    }
+    Ok(())
+}
+
 pub fn register_agent(
     conn: &mut Connection,
     actor_id: &str,
@@ -391,6 +406,19 @@ pub fn register_agent(
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
+
+    let collision: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM agents WHERE id = ?1 OR name = ?2)",
+            params![trimmed, agent_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| DatabaseError(e.to_string()))?;
+    if collision {
+        return Err(DatabaseError(
+            "agent name and ID must be unambiguous".into(),
+        ));
+    }
 
     tx.execute(
         "INSERT INTO agents (id, name, role, token_hash, status, created_at)
@@ -443,6 +471,7 @@ pub fn rotate_agent_token(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
 
+    reject_ambiguous_agent(&tx, agent_name_or_id)?;
     let target: Option<(String, String)> = tx
         .query_row(
             "SELECT id, name FROM agents WHERE id = ?1 OR name = ?1",
@@ -492,6 +521,7 @@ pub fn disable_agent(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
 
+    reject_ambiguous_agent(&tx, agent_name_or_id)?;
     let target: Option<(String, String, String)> = tx
         .query_row(
             "SELECT id, name, role FROM agents WHERE id = ?1 OR name = ?1",
@@ -552,6 +582,7 @@ pub fn set_permission(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
 
+    reject_ambiguous_agent(&tx, agent_name_or_id)?;
     let target: Option<(String, String, String)> = tx
         .query_row(
             "SELECT id, name, role FROM agents WHERE id = ?1 OR name = ?1",
@@ -652,6 +683,7 @@ pub fn revoke_permission(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| DatabaseError(e.to_string()))?;
 
+    reject_ambiguous_agent(&tx, agent_name_or_id)?;
     let target: Option<(String, String)> = tx
         .query_row(
             "SELECT id, name FROM agents WHERE id = ?1 OR name = ?1",

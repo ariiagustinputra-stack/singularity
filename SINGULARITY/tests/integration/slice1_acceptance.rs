@@ -1379,6 +1379,13 @@ fn aud_005_and_run_008_fail_closed_on_tampered_or_corrupt_db() {
     let h = TestHarness::new();
     {
         let conn = h.open_writer();
+        let trigger: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE name='audit_no_update'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         conn.execute_batch("DROP TRIGGER audit_no_update;")
             .expect("drop");
         conn.execute(
@@ -1386,8 +1393,12 @@ fn aud_005_and_run_008_fail_closed_on_tampered_or_corrupt_db() {
             [],
         )
         .expect("tamper");
+        conn.execute_batch(&trigger).unwrap();
     }
-    assert!(open_and_verify_database(&h.config.database_path()).is_err());
+    let error = open_and_verify_database(&h.config.database_path())
+        .err()
+        .unwrap();
+    assert!(error.0.contains("audit chain verification failed"));
 
     // RUN-008: Corrupt database file is refused and NOT overwritten/reset.
     let dir = TempDir::new().expect("tempdir");
@@ -1553,4 +1564,40 @@ fn migration_checksum_is_portable_and_legacy_rows_are_preserved() {
             .unwrap();
         assert_eq!(stored, checksum);
     }
+}
+
+#[test]
+fn agent_names_cannot_shadow_ids() {
+    let h = TestHarness::new();
+    let (id, token) = h.make_agent("original");
+    let mut db = h.open_writer();
+    assert!(register_agent(&mut db, &h.owner_id, &id, AgentRole::Agent).is_err());
+    let (other, _) = h.make_agent("other");
+    db.execute("UPDATE agents SET name=?1 WHERE id=?2", params![id, other])
+        .unwrap();
+    assert!(rotate_agent_token(&mut db, &h.owner_id, &id).is_err());
+    assert!(disable_agent(&mut db, &h.owner_id, &id).is_err());
+    assert!(set_permission(
+        &mut db,
+        &h.owner_id,
+        &id,
+        Capability::ResourceResolve,
+        "*",
+        PermissionEffect::Allow
+    )
+    .is_err());
+    assert!(singularity::database::revoke_permission(
+        &mut db,
+        &h.owner_id,
+        &id,
+        Capability::ResourceResolve,
+        "*"
+    )
+    .is_err());
+    assert_eq!(
+        authenticate_token(&db, &SecretToken::from_raw(token).unwrap())
+            .unwrap()
+            .id,
+        id
+    );
 }

@@ -17,7 +17,49 @@ fn shape(value: &CanonicalValue, depth: usize) -> bool {
     }
 }
 
-pub fn decode<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
+/// Future handlers must take a concrete Decoded<Request> from decode.
+/// Raw Serde fields are untrusted. This proves wire validation only, never authorization.
+/// ```compile_fail
+/// use singularity::memory::service::dto::{Decoded, Empty};
+/// let _: Decoded<Empty> = serde_json::from_str("{}").unwrap();
+/// ```
+pub struct Decoded<T>(T);
+impl<T> Decoded<T> {
+    pub fn fields(&self) -> &T {
+        &self.0
+    }
+}
+
+mod sealed {
+    pub trait Request: serde::de::DeserializeOwned {}
+}
+macro_rules! requests {
+    ($($name:ident),+) => { $(impl sealed::Request for $name {})+ };
+}
+requests!(
+    Propose,
+    Inbox,
+    Review,
+    Search,
+    Retire,
+    Space,
+    Bind,
+    Grant,
+    Withdraw,
+    Revoke,
+    SourceControl,
+    EvidenceControl,
+    Retention,
+    ExportPolicy,
+    EntrySelector,
+    HistorySelector,
+    ProposalSelector,
+    Empty
+);
+#[cfg(test)]
+impl sealed::Request for serde_json::Value {} // Depth probe independent of field names.
+
+pub fn decode<T: sealed::Request>(body: &[u8]) -> Result<Decoded<T>, Error> {
     if body.len() > crate::config::MAX_BODY_BYTES {
         return Err(Error::PayloadTooLarge);
     }
@@ -25,7 +67,9 @@ pub fn decode<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Error> {
     if !matches!(value, CanonicalValue::Object(_)) || !shape(&value, 1) {
         return Err(Error::InvalidRequest);
     }
-    serde_json::from_slice(body).map_err(|_| Error::InvalidRequest)
+    serde_json::from_slice(body)
+        .map(Decoded)
+        .map_err(|_| Error::InvalidRequest)
 }
 
 // Required nullable fields and optional non-null fields have different wire semantics.
@@ -90,9 +134,20 @@ pub struct Null;
 
 macro_rules! vocab {
     ($name:ident: $($item:ident),+) => {
-        #[derive(Deserialize,Serialize)]
+        #[derive(Serialize)]
         #[serde(rename_all="snake_case")]
         pub enum $name { $($item),+ }
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                // Serde's default enum decoder also accepts {"variant":null}.
+                #[derive(Deserialize)]
+                #[serde(rename_all="snake_case")]
+                enum Wire { $($item),+ }
+                let text = String::deserialize(d)?;
+                let wire = Wire::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(&text))?;
+                Ok(match wire { $(Wire::$item => Self::$item),+ })
+            }
+        }
     };
 }
 vocab!(Kind: Decision,Fact,Knowledge,AgentPreference,OwnerPreference,Handoff);
@@ -540,11 +595,31 @@ pub enum SourceView {
         source_id: Option<Id>,
     },
 }
+fn title<S: serde::Serializer>(value: &Data<'_>, s: S) -> Result<S::Ok, S::Error> {
+    if value.text.len() > 512 || value.text.contains('\0') {
+        return Err(serde::ser::Error::custom("invalid title data"));
+    }
+    value.serialize(s)
+}
+fn excerpt<S: serde::Serializer>(value: &Option<Data<'_>>, s: S) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(data) => title(data, s),
+        None => s.serialize_none(),
+    }
+}
+fn body<S: serde::Serializer>(value: &Data<'_>, s: S) -> Result<S::Ok, S::Error> {
+    if !bounded(value.text, 65536) {
+        return Err(serde::ser::Error::custom("invalid body data"));
+    }
+    value.serialize(s)
+}
 #[derive(Serialize)]
 pub struct ProposalView<'a> {
     #[serde(flatten)]
     pub candidate: Candidate,
+    #[serde(serialize_with = "title")]
     pub title: Data<'a>,
+    #[serde(serialize_with = "body")]
     pub body: Data<'a>,
     pub source: SourceView,
     pub evidence: Evidence,
@@ -554,26 +629,47 @@ pub struct Item<'a> {
     pub entry_id: Id,
     pub revision_id: Id,
     pub kind: Kind,
+    #[serde(serialize_with = "title")]
     pub title: Data<'a>,
     pub evidence: Evidence,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "excerpt")]
     pub excerpt: Option<Data<'a>>,
 }
 #[derive(Serialize)]
-pub struct Entry<'a> {
+pub struct Entry<'a>(HistoryEntry<'a>);
+impl<'a> TryFrom<HistoryEntry<'a>> for Entry<'a> {
+    type Error = Error;
+    fn try_from(value: HistoryEntry<'a>) -> Result<Self, Error> {
+        match value.state {
+            EntryState::Active => Ok(Self(value)),
+            EntryState::Superseded => Err(Error::InternalError),
+        }
+    }
+}
+#[derive(Serialize)]
+pub struct HistoryEntry<'a> {
     pub entry_id: Id,
     pub revision_id: Id,
     pub kind: Kind,
+    #[serde(serialize_with = "title")]
     pub title: Data<'a>,
     pub evidence: Evidence,
+    #[serde(serialize_with = "body")]
     pub body: Data<'a>,
     pub source: SourceView,
     pub recorded_ms: Time,
     pub approved_ms: Option<Time>,
     pub state: EntryState,
 }
+fn page_items<T: Serialize, S: serde::Serializer>(items: &[T], s: S) -> Result<S::Ok, S::Error> {
+    if items.len() > 50 {
+        return Err(serde::ser::Error::custom("invalid page size"));
+    }
+    items.serialize(s)
+}
 #[derive(Serialize)]
-pub struct Page<T> {
+pub struct Page<T: Serialize> {
+    #[serde(serialize_with = "page_items")]
     pub items: Vec<T>,
     pub next_cursor: Option<Cursor>,
 }

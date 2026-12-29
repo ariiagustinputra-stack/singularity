@@ -12,6 +12,84 @@ fn id() -> dto::Id {
 }
 
 #[test]
+fn only_strict_wire_values_cross_decode_boundary() {
+    let mut v = json!({"mode":{"deny":null},"retry_key":ID});
+    assert!(dto::decode::<dto::ExportPolicy>(v.to_string().as_bytes()).is_err());
+    v["mode"] = json!("deny");
+    let checked = dto::decode::<dto::ExportPolicy>(v.to_string().as_bytes()).unwrap();
+    assert_eq!(checked.fields().retry_key.value(), ID);
+    let mut grant = json!({"binding_id":ID,"space_id":ID,"entry_id":null,"effect":"allow","permission":"read","expires_ms":1,"retry_key":ID});
+    assert!(dto::decode::<dto::Grant>(grant.to_string().as_bytes()).is_ok());
+    grant.as_object_mut().unwrap().remove("entry_id");
+    assert!(dto::decode::<dto::Grant>(grant.to_string().as_bytes()).is_err());
+    let mut search = json!({"space_id":ID,"query":"é".repeat(512)});
+    assert!(dto::decode::<dto::Search>(search.to_string().as_bytes()).is_ok());
+    for (key, value) in [
+        ("cursor", Value::Null),
+        ("extra", json!(1)),
+        ("query", json!("é".repeat(513))),
+    ] {
+        search[key] = value;
+        assert!(dto::decode::<dto::Search>(search.to_string().as_bytes()).is_err());
+        search.as_object_mut().unwrap().remove(key);
+    }
+}
+
+#[test]
+fn output_bounds_apply_to_utf8_bytes_and_page_size() {
+    let ok = UntrustedText::new("é".repeat(256));
+    let large = UntrustedText::new("é".repeat(257));
+    let item = |title, excerpt| dto::Item {
+        entry_id: id(),
+        revision_id: id(),
+        kind: dto::Kind::Fact,
+        title: dto::Data::from(title),
+        evidence: dto::Evidence::Verified,
+        excerpt,
+    };
+    let v = serde_json::to_value(item(&ok, None)).unwrap();
+    assert!(v.get("excerpt").is_none());
+    assert!(serde_json::to_value(item(&large, None)).is_err());
+    assert!(serde_json::to_value(item(&ok, Some(dto::Data::from(&large)))).is_err());
+    for count in [50, 51] {
+        let page = dto::Page {
+            items: (0..count).map(|_| item(&ok, None)).collect(),
+            next_cursor: None,
+        };
+        assert_eq!(serde_json::to_value(page).is_ok(), count == 50);
+    }
+}
+
+#[test]
+fn current_entry_excludes_superseded_and_preserves_nullable_approval() {
+    let title = UntrustedText::new(String::new());
+    let entry = |state, body| dto::HistoryEntry {
+        entry_id: id(),
+        revision_id: id(),
+        kind: dto::Kind::Fact,
+        title: dto::Data::from(&title),
+        evidence: dto::Evidence::Verified,
+        body: dto::Data::from(body),
+        source: dto::SourceView::OwnerInput,
+        recorded_ms: dto::Time::try_from(1).unwrap(),
+        approved_ms: None,
+        state,
+    };
+    let valid = UntrustedText::new("é".repeat(32768));
+    let current = dto::Entry::try_from(entry(dto::EntryState::Active, &valid)).unwrap();
+    let v = serde_json::to_value(current).unwrap();
+    assert_eq!(v.get("approved_ms"), Some(&Value::Null));
+    assert_eq!(v["state"], "active");
+    let old = entry(dto::EntryState::Superseded, &valid);
+    assert_eq!(serde_json::to_value(&old).unwrap()["state"], "superseded");
+    assert!(dto::Entry::try_from(old).is_err());
+    let invalid = ["é".repeat(32769), " ".to_owned(), "a\0b".to_owned()].map(UntrustedText::new);
+    for text in &invalid {
+        assert!(serde_json::to_value(entry(dto::EntryState::Active, text)).is_err());
+    }
+}
+
+#[test]
 fn negotiation_rejects_ambiguity_and_downgrade() {
     assert_eq!(negotiate(&["2.0,1.0,1.1"]), Ok("1.0"));
     assert_eq!(negotiate(&["2.1"]), Err(Error::UnsupportedVersion));
@@ -121,6 +199,11 @@ fn error_envelopes_are_closed_and_codes_agree_with_schema() {
         assert_eq!(error.codes(), (status, exit));
         let v = serde_json::to_value(dto::Failure::new(id(), error, false)).unwrap();
         assert_eq!(v, json!({"version":null,"code":error,"operation_id":ID}));
+        let negotiated = serde_json::to_value(dto::Failure::new(id(), error, true)).unwrap();
+        assert_eq!(
+            negotiated,
+            json!({"version":"1.0","code":error,"operation_id":ID})
+        );
         assert!(
             defs["$defs"][format!("Error{status}")]["properties"]["code"]["enum"]
                 .as_array()

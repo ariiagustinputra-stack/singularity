@@ -1,4 +1,6 @@
 use super::*;
+#[path = "storage/mod.rs"]
+pub mod storage;
 use crate::authentication::{
     authenticate_owner, authenticate_token, constant_time_eq_32, AgentRole, SecretToken,
 };
@@ -57,6 +59,7 @@ pub struct Policy<'db> {
     sources: HashSet<(ProjectId, SourceId)>,
     epoch: Uuid,
     quarantined: bool,
+    writer_transaction: bool,
 }
 
 impl<'db> Policy<'db> {
@@ -73,11 +76,21 @@ impl<'db> Policy<'db> {
             sources: HashSet::new(),
             epoch: Uuid::new_v4(),
             quarantined: false,
+            writer_transaction: false,
         })
     }
 
+    // Only the storage module can build this variant, after BEGIN IMMEDIATE.
+    fn current_snapshot(&self) -> bool {
+        if self.writer_transaction {
+            !self.db.is_autocommit() && !self.db.is_busy()
+        } else {
+            fresh_reader(self.db)
+        }
+    }
+
     fn require_owner(&self, token: &SecretToken) -> Result<(), Denied> {
-        if self.quarantined || !fresh_reader(self.db) {
+        if self.quarantined || !self.current_snapshot() {
             return Err(Denied);
         }
         let account = authenticate_owner(self.db, token).map_err(|_| Denied)?;
@@ -286,7 +299,7 @@ impl<'db> Policy<'db> {
         request: Request,
         approval: Option<Approval>,
     ) -> Result<Decision, Denied> {
-        if self.quarantined || !fresh_reader(self.db) {
+        if self.quarantined || !self.current_snapshot() {
             return Err(Denied);
         }
         let account = authenticate_token(self.db, credentials.actor).map_err(|_| Denied)?;
@@ -356,12 +369,25 @@ impl<'db> Policy<'db> {
         }
         if matches!(
             request.action,
-            Action::Admin | Action::Delete | Action::Share(_)
+            Action::Admin | Action::Delete | Action::Retire(_) | Action::Share(_)
         ) && (!is_owner || !consent)
         {
             return Err(Denied);
         }
 
+        // Retirement only restricts visibility. Allow it for expired records
+        // and withdrawn sources without exposing their data.
+        if let Action::Retire(next) = request.action {
+            return if client.delivery == Delivery::Local
+                && permit(Permission::Admin)
+                && matches!(next, State::Archived | State::Revoked)
+                && r.can_transition(r.id, next)
+            {
+                Ok(Decision::OwnerOperation)
+            } else {
+                Err(Denied)
+            };
+        }
         // Purge is an owner decision about a tombstone, never a read.
         if request.action == Action::Delete {
             return if permit(Permission::Delete) && r.can_transition(r.id, State::Purged) {

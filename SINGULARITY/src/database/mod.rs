@@ -15,6 +15,11 @@ use crate::registry::{
 };
 use crate::resolver::{commit_resolution_in_tx, CommitResolutionInput, CommitResolutionOutcome};
 
+mod memory_schema;
+#[cfg(test)]
+pub(crate) use memory_schema::crash_at;
+pub use memory_schema::{activate_memory, backup_memory, reconcile_memory, restore_quarantined};
+pub(crate) use memory_schema::{commit_memory, seal, verify_state};
 pub const MIGRATION_0001_VERSION: i64 = 1;
 pub const MIGRATION_0001_SQL: &str = include_str!("../../migrations/0001_initial.sql");
 
@@ -178,7 +183,6 @@ fn verify_schema(conn: &Connection) -> Result<(), DatabaseError> {
         let rows = stmt.query_map([], |row| Ok(row.get::<_, String>(0)?.replace("\r\n", "\n")))?;
         rows.collect()
     }
-    verify_exact_application_tables(conn)?;
     let inspect =
         |err: rusqlite::Error| DatabaseError(format!("schema verification failed: {err}"));
     let reference = Connection::open_in_memory().map_err(inspect)?;
@@ -190,11 +194,19 @@ fn verify_schema(conn: &Connection) -> Result<(), DatabaseError> {
             row.get(0)
         })
         .map_err(inspect)?;
-    if versions != 1
-        || definitions(conn).map_err(inspect)? != definitions(&reference).map_err(inspect)?
-    {
+    match versions {
+        1 => verify_exact_application_tables(conn)?,
+        2 => {
+            reference
+                .execute_batch(memory_schema::SQL)
+                .map_err(inspect)?;
+            memory_schema::verify_version(conn)?;
+        }
+        _ => return Err(DatabaseError("unknown migration history".into())),
+    }
+    if definitions(conn).map_err(inspect)? != definitions(&reference).map_err(inspect)? {
         return Err(DatabaseError(
-            "live schema differs from migration 0001".into(),
+            "live schema differs from pinned migrations".into(),
         ));
     }
     Ok(())
@@ -293,12 +305,14 @@ pub fn apply_or_verify_migrations(conn: &mut Connection) -> Result<(), DatabaseE
 pub fn open_and_verify_database(
     db_path: &Path,
 ) -> Result<(Connection, AuditVerificationReport), DatabaseError> {
+    memory_schema::preflight(db_path)?;
     let mut conn = open_writer_connection(db_path)?;
     run_integrity_check(&conn)?;
     apply_or_verify_migrations(&mut conn)?;
     run_foreign_key_check(&conn)?;
     let report = verify_audit_chain(&conn)
         .map_err(|e| DatabaseError(format!("audit chain verification failed: {e}")))?;
+    memory_schema::check_startup(&conn)?;
     Ok((conn, report))
 }
 
@@ -505,8 +519,7 @@ pub fn rotate_agent_token(
     )
     .map_err(|e| DatabaseError(e.to_string()))?;
 
-    tx.commit()
-        .map_err(|e| DatabaseError(format!("failed to commit token rotation: {e}")))?;
+    memory_schema::commit_identity_change(tx, actor_id, &target_id)?;
 
     Ok((target_id, token))
 }
@@ -561,8 +574,7 @@ pub fn disable_agent(
     )
     .map_err(|e| DatabaseError(e.to_string()))?;
 
-    tx.commit()
-        .map_err(|e| DatabaseError(format!("failed to commit agent disable: {e}")))?;
+    memory_schema::commit_identity_change(tx, actor_id, &target_id)?;
 
     Ok(target_id)
 }
@@ -735,6 +747,10 @@ pub fn compute_token_hash(raw: &str) -> [u8; 32] {
 
 /// Commands executed sequentially by the dedicated Single Writer Actor thread.
 pub enum WriteCommand {
+    Memory {
+        op: Box<crate::memory::storage::Operation>,
+        reply: oneshot::Sender<Result<crate::memory::storage::Outcome, DatabaseError>>,
+    },
     RegisterInstallation {
         input: RegisterInstallationInput,
         reply: oneshot::Sender<Result<RegisterInstallationOutcome, DatabaseError>>,
@@ -782,6 +798,9 @@ impl WriterHandle {
             .spawn(move || {
                 while let Some(cmd) = rx.blocking_recv() {
                     match cmd {
+                        WriteCommand::Memory { op, reply } => {
+                            let _ = reply.send(crate::memory::storage::execute(&mut conn, *op));
+                        }
                         WriteCommand::RegisterInstallation { input, reply } => {
                             let res = register_installation_in_tx(&mut conn, input);
                             let _ = reply.send(res);
@@ -841,6 +860,22 @@ impl WriterHandle {
             .map_err(|e| DatabaseError(format!("failed to spawn writer actor thread: {e}")))?;
 
         Ok((Self { tx, db_path }, join))
+    }
+
+    pub async fn memory(
+        &self,
+        op: crate::memory::storage::Operation,
+    ) -> Result<crate::memory::storage::Outcome, DatabaseError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(WriteCommand::Memory {
+                op: Box::new(op),
+                reply,
+            })
+            .await
+            .map_err(|_| DatabaseError("memory writer unavailable".into()))?;
+        rx.await
+            .map_err(|_| DatabaseError("memory writer stopped".into()))?
     }
 
     pub fn db_path(&self) -> &Path {

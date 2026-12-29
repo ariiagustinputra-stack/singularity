@@ -1,0 +1,284 @@
+# P2A · Manifest fisik 0003 untuk review Axell
+
+**DRAFT · BELUM DIJALANKAN.** Baseline `b209e97d547451787b0f72e539139c43fa380aeb`. Mandat ini hanya menyiapkan DDL lokal. Implementasi pemilih versi, migrator, writer, validator, marker dan transport belum disertakan. Jangan membuka database dengan draft ini. Status runtime seluruh C-01–C-07 dan 30 identitas layanan tetap NOT TESTED.
+
+- [DDL](migrations/0003_memory_service.sql) berupa UTF-8 tanpa BOM, LF termasuk newline akhir. SHA-256 atas seluruh byte LF `1808a02294ad8a3fda8ab25c1084bdf4b495c29eb3fce857139e72a3fbc67b39`. Aturan Git hanya untuk file ini.
+- [Kontrak](MEMORY-2C.md) §§1–6, [K1–K6](SLICE-2C-DECISIONS.md), [rencana](SLICE-2C-IMPLEMENTATION-PLAN.md) §4 dan [kriteria resmi](SLICE-2.md). Keputusan fisik di bawah menunggu review tersendiri.
+- Blob Git [0001](migrations/0001_initial.sql) `10f6ef6f8ef573df70b7eb67bbad016f17c5b716` dan [0002](migrations/0002_memory.sql) `be8f66cdcab1b21552a25f8aa42aac082d30610b` tetap. Keduanya berbeda dari checksum SHA-256 runtime.
+
+| Urutan | Tabel aplikasi | Indeks eksplisit | Trigger efektif |
+|---|---:|---:|---:|
+| 0001 | 7 | 2 | 4 |
+| + 0002 | 18 | 5 | 12 |
+| + draft 0003 | 27 | 12 | 46 |
+
+Angka berasal dari teks DDL. Delta 9 tabel STRICT, 7 indeks, 35 CREATE TRIGGER dan satu DROP TRIGGER untuk mengganti [memory_body_guard v2](migrations/0002_memory.sql#L96) dalam skema v3 saja. Semua constraint lama tetap berlaku. Objek internal SQLite dan autoindex PK/UNIQUE tidak dihitung sebagai objek eksplisit. Identitas logis autoindex mengikuti kunci di definisi tabel. Kolom Asal menunjukkan nomor migrasi. Referensi baris mengarah ke definisi normatif di dalam checkpoint ini.
+
+## 1. Urutan yang harus bisa dibuktikan sebelum aktivasi
+
+### K1 · Transisi dan replay
+
+1. Hanya pada mandat berikutnya, gunakan salinan privat dengan backup yang terbukti dapat dibuka ulang. Kunci instance, autentikasi Owner, hentikan daemon, verifikasi seluruh v2 termasuk DDL, FK, audit, receipt, seal dan marker. Pertahankan penerimaan checksum lama sesuai kontrak. Wajib FK dan recursive_triggers aktif **sebelum** BEGIN IMMEDIATE. Larang REPLACE, penonaktifan constraint dan penulis lain. Jangan terapkan sebagian DDL.
+2. Setelah pemeriksaan ulang, pasang seluruh DDL dalam transaksi. Catat satu memory_transition sebelum menambah audit. audit_seq dan commit_seq merujuk ujung audit umum dan MEMORY_COMMIT terakhir secara terpisah. manifest_hash mengikat daftar terurut (versi, checksum aktual) 1–3. old_snapshot ialah nilai biner dari hex seal v2. history_root mengikat bukti imutabel terurut beserta keadaan tepat di batas, termasuk kepala, status, ordinal, parent, metadata asal, receipt, binding historis, digest, tombstone, ACL, epoch dan komitmen atas hash kredensial tanpa menyalin rahasia ke audit.
+3. Proyeksikan satu efek per revisi. Kepala menggunakan status efektif di batas. Non-head sah sebelumnya menjadi Superseded, kecuali cakupan purge terdahulu yang wajib tetap Purged. Jangan anggap semua non-head boleh dibaca. Proyeksikan hanya kepala Proposed menjadi proposal versi 1 dengan ID proposal baru, calon ber-ID revisi lama, tanpa receipt layanan dan tanpa body kedua. Untuk setiap binding hidup buat satu handle buram baru tanpa grant tambahan. Snapshot v2 yang tidak memungkinkan rekonstruksi terpercaya harus tetap dikarantina.
+4. Ikat changed_seq awal ke transition_seq. Catat versi 3 dan tingkatkan generation sekali. Event pertama tepat audit_seq + 1. Verifikasi seluruh hasil termasuk relasi balik, slot audit, jumlah dan fingerprint sebelum prepare marker. Commit dan finalisasi marker terikat path sesuai §1. Verifikasi ulang setelah reopen. Bila ambigu, hentikan akses. Hanya rollback yang terbukti sah dalam proses sama boleh mengembalikan marker lama. Jangan downgrade atau memulihkan grant dari salinan lama.
+5. Untuk format fingerprint usulan gunakan SHA-256 dengan domain terpisah `SINGULARITY-MANIFEST-V3`, `SINGULARITY-HISTORY-V2`, `SINGULARITY-STORAGE-V3` masing-masing diakhiri byte NUL. Susun versi numerik menaik, tabel menurut nama ASCII, baris menurut PK lengkap dengan kolasi BINARY, kolom menurut DDL. Gunakan penanda tipe, hitungan dan panjang u64 big-endian, integer i64 big-endian, teks UTF-8 asli, BLOB mentah, null berbeda dari kosong. Bekukan vektor kanonis dan format history_root sebelum digunakan. Jangan mengganti algoritme v2. Fingerprint v3 meliputi **semua 20 tabel memory_**, termasuk transisi dan semua proyeksi, tanpa audit_log atau marker yang memuat hasil hash itu sendiri. Marker eksternal mengikat hash seal dalam rantai audit.
+6. history_root adalah komitmen, bukan salinan yang dapat dibalik. Rekonstruksi prefix dari audit sampai audit_seq, receipt append, metadata tetap dan bukti transisi. Simpan delta batas minimum dalam audit untuk fakta yang tidak dapat disimpulkan kembali, misalnya pemetaan handle awal dan epoch. Jangan menyalin token, hash kredensial mentah, teks atau query. Jika bukti minimum tidak cukup untuk memeriksa fakta tertentu, tolak migrasi. Setelah purge jangan mengklaim dapat menghitung ulang isi atau snapshot asal yang sudah hilang.
+
+### K1/K4/K5/K6 · Kontrak frame audit
+
+Gunakan audit_log yang sudah append-only. sequence menentukan urutan, prev_hash dan hash tetap mengikuti Slice 1. action MEMORY_COMMIT membawa objek tertutup dengan format memory-v3, generation berikutnya, policy_epoch global, utc_floor, snapshot hex lowercase, event dan delta. Slot sequence direncanakan writer di bawah lock seperti [append_audit_in_tx](src/audit/mod.rs#L85). FK deferred menunjuk nomor tersebut. Tulis seal setelah proyeksi selesai. Tidak ada insert audit lain di tengah slot yang dicadangkan.
+
+| Kelas | Isi minimum delta yang harus diautentikasi dan diputar ulang |
+|---|---|
+| transition | Versi, manifest_hash, history_root, dua ujung asal, generation, snapshot lama dan komitmen proyeksi awal. |
+| Mutasi dengan receipt | event persis operation berversi. operation_id, receipt_id, binding historis, target terverifikasi, basis, hasil buram dan versi hasil. Untuk review sertakan aksi, evidence dan referensi keputusan. |
+| Identitas, ACL dan sumber | Tuple dan handle, tindakan, scope, objek, permission, effect, expiry, versi sumber serta epoch sebelum dan sesudah. Rotasi membatalkan handle dan grant lama. |
+| Evidence dan lifecycle | Revisi tepat, asal dan versi sumber, pelaku, status bukti lama/baru, tenggat, tombstone dan ID turunan yang harus ditahan. |
+| Read, retry, denial dan handoff | operation_id, kategori, kebijakan, bukti keputusan dan hasil penyerahan terpisah jika diketahui. Tanpa receipt mutasi baru. Gunakan audit biasa bila state memori tidak berubah. |
+
+Setiap perubahan state membutuhkan seal dengan generation berikutnya. Pertahankan policy_epoch global di memory_catalog dan policy_epoch serta catalog_epoch di memory_spaces. Perubahan visibilitas membatalkan cursor terkait. Read tidak menggeser epoch halaman. utc_floor tidak boleh mundur. Penolakan, timeout atau jam tidak tepercaya tidak membuka izin. R tetap commit pencabutan, H tetap penyerahan lokal terakhir. Tidak ada bukti H dari keberadaan seal. Cursor, consent dan sesi tetap sementara. Tidak ada tabel untuk ketiganya.
+
+Trigger audit memeriksa bentuk minimum, slot dan keterkaitan receipt. Core masih wajib memeriksa daftar event dan field tertutup, delta lengkap, waktu, chain, hash, generation, kebijakan, urutan, serta konsistensi dua arah. Semua kegagalan menutup akses. Bukti administrasi tidak memberi akses konten privat Agent.
+
+### K2/K3/K5 · Penulisan dan CAS yang dimaksud
+
+- Periksa bukti akun dan Client, proyek, ruang, kelas, delivery Local, peran, sumber, DENY, tenggat, consent dan visibilitas terkini sebelum lookup. Handle hanya selector. Re-enrolment selalu memakai ID baru. Status privat tetap tertutup. Jangan menyimpulkan izin dari FK atau receipt.
+- Gunakan PK (actor, scope, operation, retry_key) lintas Client. Scope memakai ID ruang hasil resolusi, termasuk untuk objek, atau `@owner` untuk administrasi tanpa ruang. Digest mengikat tuple binding dan pesan sesuai §3. Satu namespace review untuk comment/approve/reject. Collision beda digest menghasilkan 409 generik hanya setelah otorisasi. Pending hanya di transaksi. ID hasil konfigurasi berasal dari delta, ID proposal dan review dari relasi dengan receipt. Replay mengotorisasi ulang dan tidak mengeluarkan token kedua. Receipt tidak menyimpan respons atau isi. Pertahankan tombstone dan receipt selama umur ID.
+- Proposal native dimulai dengan receipt, proposal, calon dan payload dalam transaksi yang sama. FK balik proposal → calon deferred. Belum ada ordinal atau kepala. Kelas dari scope imutabel. Author, client, project dan recorded menunjuk pengusul awal. Waktu proposal sekaligus recorded calon. Evidence awal Unverified. Source ProjectReference mengikat sequence event pendaftaran atau perubahan yang sah ketika dikirim. Perubahan berikut menahan turunan melalui replay versi sumber, rantai parent dan basis calon. Jangan menghidupkan evidence lama ketika sumber aktif kembali.
+- Versi = 1 jika belum ada review, selain itu versi terakhir. Comment menaikkan versi, memerlukan tepat satu teks dengan digest yang cocok. Keputusan final tunggal menutup review. Revoke termasuk close yang memenuhi syarat. Purge sesudah penutupan tercermin melalui tombstone, tanpa keputusan final kedua. Approval tidak mempromosikan evidence. Evidence publik berubah lewat aksi terpisah yang mengikat revisi, sumber dan pemeriksa di audit.
+- Publikasi pertama memerlukan CAS reservasi tanpa kepala. **Sisipkan memory_entries terlebih dahulu** dengan current_id baru, karena FK memory_revisions.entry langsung dan FK balik current_id deferred. Lanjutkan dengan revisi publik ordinal 1, review Approve dan efek Active. Seluruh tahap atomik dan belum terlihat oleh reader. Untuk koreksi, tahan kepala lama Active selama insert revisi berikut dan review. Parent wajib basis, ordinal lama + 1. Baru kemudian pindahkan kepala dengan CAS dan perbarui kedua efek. Calon kalah tetap Proposed tanpa rebase. Konflik mengembalikan seluruh efek mutasi termasuk receipt melalui rollback.
+- Approval legacy cukup merekam review yang menunjuk ID lama lalu CAS kepala Proposed dan efek pada ID sama. Tidak ada revisi, ordinal atau receipt append baru. Reject atau revoke juga menutup kepala legacy. Gunakan author dan recorded asli, reviewer dan waktu approve dari review. Legacy tanpa judul memakai string kosong. Waktu approve historis yang tidak diketahui tetap null.
+- Metadata revisi baru menyimpan provenance asal tanpa teks. Gunakan representasi v3 terpisah untuk expiry nullable. Jangan memaksa metadata lama mengikuti tipe baru. Pastikan jenis, scope, digest dan identitas tersambung dua arah. Data native dibaca melalui hasil approval → proposal → calon → payload. Body legacy hanya di memory_content. Calon kalah tidak pernah menjadi history. Validasi tepat satu asal setiap revisi, satu receipt untuk tiap mutasi sukses, dan tidak ada entri sementara yang tersisa saat commit.
+
+### K6 · Retensi dan purge
+
+Hitung deadline efektif dari recorded asli menurut §6, minimum dengan expiry dan pemendekan yang sah. Masa Proposed/Rejected 30 hari, keputusan dan preferensi 180, fakta dan knowledge 90, handoff 14. Batas eksklusif. Simpan deadline efektif per revisi dan cerminkan kepala di memory_entries. Untuk calon native hitung dari proposal dan kandidat. Periksa perubahan waktu walau epoch tetap. Tidak ada penghapusan otomatis.
+
+1. Wajib Delete, konfirmasi spesifik, CAS dan verifikasi digest sebelum purge. Tutup dahulu target sesuai §3. Purge entri mencakup seluruh revisi dan seluruh calon terkait. Jika ada calon terbuka yang belum bisa ditutup secara sah atau status ambigu, tolak seluruh operasi. Draft tidak memperluas selector API.
+2. Untuk revisi yang memenuhi syarat, ubah efek menjadi Purged, buat tombstone `revision:<id>`. Untuk calon pemenang atau proyeksi lama, buat juga `proposal:<id>` sesudah tombstone revisi. Calon native kalah yang telah Rejected atau Revoked cukup memakai tombstone proposal sendiri. Purge entri juga meninggalkan tombstone ID entri dan status Purged. Semua memakai kind Purged dan generation operasi. Tombstone lama 2B tetap utuh, tanpa memalsukan event baru.
+3. Hapus body legacy atau payload native serta komentar tepat pada target. Jangan menghapus kepala ketika membersihkan calon kalah. Hilangkan materi turunan, invalidasi cursor, tahan turunan yang memerlukan review. Kutipan dihitung saat baca, bukti privat mentah tidak dipersistenkan. Tidak ada indeks teks. Simpan hanya bukti minimum untuk replay. Pastikan payload tidak tersisa atau muncul kembali. Tidak ada jaminan penghapusan fisik SSD, WAL dan backup.
+4. Semuanya harus satu transaksi bersama audit, receipt, epoch dan seal. Buktikan negatif terhadap orphan, konflik basis, siklus, lompatan ordinal, tombstone lintas target, reinsert, pemulihan snapshot usang dan kegagalan sebelum/sesudah commit pada tahap yang diotorisasi kemudian.
+
+## 2. Manifest objek efektif
+
+| Asal | Tabel | Kontrak |
+|---|---|---|
+| 1 | [schema_migrations](migrations/0001_initial.sql#L1) | K1 · urutan versi, checksum dan waktu aktivasi. |
+| 1 | [agents](migrations/0001_initial.sql#L8) | K2 · akun dan status tanpa salinan token. |
+| 1 | [resources](migrations/0001_initial.sql#L20) | K2 · registry resource terpisah. |
+| 1 | [resource_installations](migrations/0001_initial.sql#L29) | K2 · instalasi resource tetap terisolasi. |
+| 1 | [permissions](migrations/0001_initial.sql#L127) | K2 · tidak memberi hak memori. |
+| 1 | [requests](migrations/0001_initial.sql#L155) | K3 · retry resolver lama tetap terpisah. |
+| 1 | [audit_log](migrations/0001_initial.sql#L218) | K1/4/6 · rantai bukti, replay, UTC dan seal v3. |
+| 2 | [memory_catalog](migrations/0002_memory.sql#L2) | K1/5 · Owner, generation dan policy_epoch global. |
+| 2 | [memory_projects](migrations/0002_memory.sql#L8) | K2 · cakupan proyek. |
+| 2 | [memory_bindings](migrations/0002_memory.sql#L11) | K2 · tuple aktif dan hash kredensial. |
+| 2 | [memory_spaces](migrations/0002_memory.sql#L20) | K2/5 · scope, kelas, policy_epoch dan catalog_epoch per ruang. |
+| 2 | [memory_sources](migrations/0002_memory.sql#L29) | K3 · sumber aktif menurut proyek. |
+| 2 | [memory_grants](migrations/0002_memory.sql#L34) | K2 · ACL eksplisit, expiry dan DENY. |
+| 2 | [memory_entries](migrations/0002_memory.sql#L47) | K3/6 · kepala efektif dan batas entri, termasuk kepala legacy. |
+| 2 | [memory_revisions](migrations/0002_memory.sql#L57) | K1/3 · metadata imutabel, ID, author, ordinal dan parent publik serta sejarah 2B. |
+| 2 | [memory_content](migrations/0002_memory.sql#L70) | K1/6 · body 2B saja, hapus hanya per target. |
+| 2 | [memory_receipts](migrations/0002_memory.sql#L74) | K1/3 · receipt append 2B dibekukan. |
+| 2 | [memory_tombstones](migrations/0002_memory.sql#L86) | K2/6 · pencabutan dan bukti purge bertipe. |
+| 3 | [memory_transition](migrations/0003_memory_service.sql#L8) | K1 · batas tunggal antara replay v2 dan v3. |
+| 3 | [memory_binding_handles](migrations/0003_memory_service.sql#L79) | K2/5 · selector buram untuk binding aktif. |
+| 3 | [memory_service_receipts](migrations/0003_memory_service.sql#L90) | K3/5 · hasil mutasi v1.0 dikaitkan ke audit v3, tanpa payload. |
+| 3 | [memory_proposals](migrations/0003_memory_service.sql#L120) | K3 · reservasi entri, basis tetap, atau proyeksi legacy. |
+| 3 | [memory_candidates](migrations/0003_memory_service.sql#L159) | K3 · identitas calon, provenance dan komitmen isi. |
+| 3 | [memory_revision_effects](migrations/0003_memory_service.sql#L192) | K1/3/6 · keadaan, evidence dan tenggat efektif per revisi. |
+| 3 | [memory_reviews](migrations/0003_memory_service.sql#L213) | K2/3 · riwayat versi dan satu hasil publikasi per keputusan. |
+| 3 | [memory_candidate_data](migrations/0003_memory_service.sql#L266) | K3/6 · satu salinan judul dan body native yang dapat dipurge. |
+| 3 | [memory_review_data](migrations/0003_memory_service.sql#L271) | K3/6 · teks komentar terpisah dari keputusan. |
+
+### Indeks eksplisit
+
+| Asal | Indeks | Definisi | Kebutuhan |
+|---|---|---|---|
+| 1 | [ux_current_installation_path](migrations/0001_initial.sql#L116) | `resource_installations(path_key) WHERE lifecycle_status = 'CURRENT'` unik | K2 · path aktif |
+| 1 | [ix_installations_resource](migrations/0001_initial.sql#L120) | `resource_installations( resource_id, lifecycle_status, authorization_status )` | K2 · instalasi |
+| 2 | [memory_rules](migrations/0002_memory.sql#L46) | `memory_grants(actor,space,expires)` | K2 · ACL |
+| 2 | [memory_visibility](migrations/0002_memory.sql#L56) | `memory_entries(space,status,expires)` | K5 · visibilitas |
+| 2 | [memory_chronology](migrations/0002_memory.sql#L69) | `memory_revisions(entry,recorded)` | K3 · riwayat |
+| 3 | [memory_reserved_entry](migrations/0003_memory_service.sql#L138) | `memory_proposals(entry) WHERE base IS NULL` unik | K3 · satu reservasi awal |
+| 3 | [memory_inbox](migrations/0003_memory_service.sql#L139) | `memory_proposals(space,recorded DESC,id)` | K5 · urutan inbox |
+| 3 | [memory_parallel](migrations/0003_memory_service.sql#L140) | `memory_proposals(entry,base)` | K3 · calon paralel |
+| 3 | [memory_candidate_source](migrations/0003_memory_service.sql#L176) | `memory_candidates(project,source_id,source_seq) WHERE source_id IS NOT NULL` | K3 · invalidasi sumber |
+| 3 | [memory_effect_deadline](migrations/0003_memory_service.sql#L199) | `memory_revision_effects(state,deadline)` | K6 · retensi |
+| 3 | [memory_final_decision](migrations/0003_memory_service.sql#L231) | `memory_reviews(proposal) WHERE action<>'Comment'` unik | K3 · satu keputusan akhir |
+| 3 | [memory_target_purge](migrations/0003_memory_service.sql#L281) | `memory_tombstones(target) WHERE kind='Purged' AND (target GLOB 'proposal:*' OR target GLOB 'revision:*')` unik | K6 · purge per target |
+
+### Trigger
+
+| Asal | Trigger | Waktu, operasi, tabel | Kontrak |
+|---|---|---|---|
+| 1 | [audit_no_update](migrations/0001_initial.sql#L239) | BEFORE UPDATE ON audit_log | K1 · audit tetap |
+| 1 | [audit_no_delete](migrations/0001_initial.sql#L248) | BEFORE DELETE ON audit_log | K1 · audit tetap |
+| 1 | [requests_no_update](migrations/0001_initial.sql#L257) | BEFORE UPDATE ON requests | K1 · request tetap |
+| 1 | [requests_no_delete](migrations/0001_initial.sql#L266) | BEFORE DELETE ON requests | K1 · request tetap |
+| 2 | [memory_revision_fixed](migrations/0002_memory.sql#L93) | BEFORE UPDATE ON memory_revisions | K1 · revisi tetap |
+| 2 | [memory_revision_keep](migrations/0002_memory.sql#L94) | BEFORE DELETE ON memory_revisions | K1 · revisi tetap |
+| 2 | [memory_body_fixed](migrations/0002_memory.sql#L95) | BEFORE UPDATE ON memory_content | K1 · body tetap |
+| 2 | [memory_receipt_fixed](migrations/0002_memory.sql#L100) | BEFORE UPDATE ON memory_receipts | K1 · receipt lama tetap |
+| 2 | [memory_receipt_keep](migrations/0002_memory.sql#L101) | BEFORE DELETE ON memory_receipts | K1 · receipt lama tetap |
+| 2 | [memory_marker_fixed](migrations/0002_memory.sql#L102) | BEFORE UPDATE ON memory_tombstones | K6 · tombstone tetap |
+| 2 | [memory_marker_keep](migrations/0002_memory.sql#L103) | BEFORE DELETE ON memory_tombstones | K6 · tombstone tetap |
+| 3 | [memory_transition_heads](migrations/0003_memory_service.sql#L23) | BEFORE INSERT ON memory_transition | K1 · cocokkan kedua kepala, generation dan snapshot v2 |
+| 3 | [memory_audit_slot](migrations/0003_memory_service.sql#L38) | AFTER INSERT ON audit_log | K1 · cegah pengisian slot seal dengan aksi lain |
+| 3 | [memory_seal_frame](migrations/0003_memory_service.sql#L44) | AFTER INSERT ON audit_log | K1/4/5/6 · periksa format, urutan, receipt, waktu dan epoch |
+| 3 | [memory_service_scope](migrations/0003_memory_service.sql#L107) | BEFORE INSERT ON memory_service_receipts | K3 · ruang nyata atau administrasi Owner, urutan sesudah batas |
+| 3 | [memory_append_closed](migrations/0003_memory_service.sql#L115) | BEFORE INSERT ON memory_receipts | K1 · blok append 2B |
+| 3 | [memory_proposal_basis](migrations/0003_memory_service.sql#L141) | BEFORE INSERT ON memory_proposals | K3 · receipt, reservasi, kepala atau proyeksi pada batas |
+| 3 | [memory_candidate_origin](migrations/0003_memory_service.sql#L178) | BEFORE INSERT ON memory_candidates | K3 · identitas, pengusul, umur dan asal calon |
+| 3 | [memory_effect_step](migrations/0003_memory_service.sql#L200) | BEFORE UPDATE ON memory_revision_effects | K3/6 · transisi, waktu dan terminal purge |
+| 3 | [memory_review_step](migrations/0003_memory_service.sql#L232) | BEFORE INSERT ON memory_reviews | K2/3 · versi berikut, reviewer, receipt dan finalitas |
+| 3 | [memory_publication](migrations/0003_memory_service.sql#L245) | BEFORE INSERT ON memory_reviews | K3 · kaitkan approval ke kepala, provenance, parent dan ordinal |
+| 3 | [memory_purge_target](migrations/0003_memory_service.sql#L283) | BEFORE INSERT ON memory_tombstones | K6 · target purge memenuhi prasyarat |
+| 3 | [memory_candidate_insert](migrations/0003_memory_service.sql#L297) | BEFORE INSERT ON memory_candidate_data | K3/6 · payload native sebelum review |
+| 3 | [memory_comment_insert](migrations/0003_memory_service.sql#L302) | BEFORE INSERT ON memory_review_data | K3/6 · komentar sah sebelum final |
+| 3 | [memory_candidate_delete](migrations/0003_memory_service.sql#L307) | BEFORE DELETE ON memory_candidate_data | K6 · perlu tombstone proposal |
+| 3 | [memory_comment_delete](migrations/0003_memory_service.sql#L311) | BEFORE DELETE ON memory_review_data | K6 · perlu tombstone proposal |
+| 3 | [memory_body_guard](migrations/0003_memory_service.sql#L318) | BEFORE DELETE ON memory_content | K1/6 · pengganti guard v2, perlu efek dan tombstone revisi |
+| 3 | [memory_body_closed](migrations/0003_memory_service.sql#L323) | BEFORE INSERT ON memory_content | K1/6 · larang pemulihan body lama |
+| 3 | [memory_entry_reservation](migrations/0003_memory_service.sql#L328) | BEFORE INSERT ON memory_entries | K3 · hanya reservasi native terbuka |
+| 3 | [memory_entry_identity](migrations/0003_memory_service.sql#L334) | BEFORE UPDATE ON memory_entries | K3/6 · identitas dan pergantian kepala, status dan expiry |
+| 3 | [memory_revision_fresh](migrations/0003_memory_service.sql#L353) | BEFORE INSERT ON memory_revisions | K3 · perlu calon native terbuka, payload dan ID baru |
+| 3 | [memory_transition_fixed](migrations/0003_memory_service.sql#L367) | BEFORE UPDATE ON memory_transition | K1 · tolak ubah |
+| 3 | [memory_transition_keep](migrations/0003_memory_service.sql#L369) | BEFORE DELETE ON memory_transition | K1 · tolak hapus |
+| 3 | [memory_service_receipts_fixed](migrations/0003_memory_service.sql#L371) | BEFORE UPDATE ON memory_service_receipts | K3/5 · tolak ubah |
+| 3 | [memory_service_receipts_keep](migrations/0003_memory_service.sql#L373) | BEFORE DELETE ON memory_service_receipts | K3/5 · tolak hapus |
+| 3 | [memory_binding_handles_fixed](migrations/0003_memory_service.sql#L375) | BEFORE UPDATE ON memory_binding_handles | K2/5 · tolak ubah |
+| 3 | [memory_proposals_fixed](migrations/0003_memory_service.sql#L377) | BEFORE UPDATE ON memory_proposals | K3 · tolak ubah |
+| 3 | [memory_proposals_keep](migrations/0003_memory_service.sql#L379) | BEFORE DELETE ON memory_proposals | K3 · tolak hapus |
+| 3 | [memory_candidates_fixed](migrations/0003_memory_service.sql#L381) | BEFORE UPDATE ON memory_candidates | K3 · tolak ubah |
+| 3 | [memory_candidates_keep](migrations/0003_memory_service.sql#L383) | BEFORE DELETE ON memory_candidates | K3 · tolak hapus |
+| 3 | [memory_reviews_fixed](migrations/0003_memory_service.sql#L385) | BEFORE UPDATE ON memory_reviews | K2/3 · tolak ubah |
+| 3 | [memory_reviews_keep](migrations/0003_memory_service.sql#L387) | BEFORE DELETE ON memory_reviews | K2/3 · tolak hapus |
+| 3 | [memory_revision_effects_keep](migrations/0003_memory_service.sql#L389) | BEFORE DELETE ON memory_revision_effects | K1/3/6 · tolak hapus |
+| 3 | [memory_entries_keep](migrations/0003_memory_service.sql#L391) | BEFORE DELETE ON memory_entries | K3/6 · tolak hapus |
+| 3 | [memory_candidate_data_fixed](migrations/0003_memory_service.sql#L393) | BEFORE UPDATE ON memory_candidate_data | K3/6 · tolak ubah |
+| 3 | [memory_review_data_fixed](migrations/0003_memory_service.sql#L395) | BEFORE UPDATE ON memory_review_data | K3/6 · tolak ubah |
+
+## 3. Constraint fisik tambahan
+
+Semua tabel baru STRICT. PK non-null, UNIQUE memperbolehkan beberapa NULL. Setiap referensi langsung kecuali yang ditandai deferred. Aksi FK default NO ACTION kecuali satu cascade handle. Satu komponen FK komposit null menonaktifkan pemeriksaan tersebut, sehingga trigger basis, origin dan publication dibutuhkan. Semua constraint 0001/0002 diwarisi persis melalui blob dan tautan tabel di §2. Berikut setiap klausa kolom dan constraint tabel 0003 setelah normalisasi whitespace. Indeks unik parsial dan trigger di §2 juga mengikat.
+
+### memory_transition
+
+- `singleton INTEGER PRIMARY KEY CHECK(singleton=1)`
+- `from_version INTEGER NOT NULL CHECK(from_version=2)`
+- `to_version INTEGER NOT NULL CHECK(to_version=3)`
+- `manifest_hash BLOB NOT NULL CHECK(length(manifest_hash)=32)`
+- `audit_seq INTEGER NOT NULL REFERENCES audit_log(sequence)`
+- `audit_hash BLOB NOT NULL REFERENCES audit_log(hash)`
+- `commit_seq INTEGER NOT NULL REFERENCES audit_log(sequence)`
+- `commit_hash BLOB NOT NULL REFERENCES audit_log(hash)`
+- `old_generation INTEGER NOT NULL CHECK(old_generation>0)`
+- `old_snapshot BLOB NOT NULL CHECK(length(old_snapshot)=32)`
+- `history_root BLOB NOT NULL CHECK(length(history_root)=32)`
+- `transition_seq INTEGER NOT NULL REFERENCES audit_log(sequence) DEFERRABLE INITIALLY DEFERRED`
+- `CHECK(commit_seq>0 AND commit_seq<=audit_seq AND transition_seq=audit_seq+1)`
+
+### memory_binding_handles
+
+- `id TEXT PRIMARY KEY`
+- `actor TEXT NOT NULL`
+- `client TEXT NOT NULL`
+- `project TEXT NOT NULL`
+- `UNIQUE(actor,client,project)`
+- `FOREIGN KEY(actor,client,project) REFERENCES memory_bindings(actor,client,project) ON DELETE CASCADE`
+
+### memory_service_receipts
+
+- `actor TEXT NOT NULL REFERENCES agents(id)`
+- `scope TEXT NOT NULL`
+- `operation TEXT NOT NULL CHECK(operation IN ( '1.0/propose','1.0/review','1.0/archive','1.0/purge','1.0/space', '1.0/bind','1.0/grant','1.0/withdraw','1.0/revoke','1.0/source', '1.0/evidence','1.0/retention','1.0/export-policy'))`
+- `retry_key TEXT NOT NULL CHECK(length(retry_key)=36 AND instr(retry_key,char(0))=0 AND substr(retry_key,9,1)='-' AND substr(retry_key,14,2)='-4' AND substr(retry_key,19,1)='-' AND substr(retry_key,20,1) IN ('8','9','a','b') AND substr(retry_key,24,1)='-' AND length(replace(retry_key,'-',''))=32 AND replace(retry_key,'-','') NOT GLOB '*[^0-9a-f]*')`
+- `digest BLOB NOT NULL CHECK(length(digest)=32)`
+- `id TEXT NOT NULL UNIQUE`
+- `audit_seq INTEGER NOT NULL UNIQUE REFERENCES audit_log(sequence) DEFERRABLE INITIALLY DEFERRED`
+- `PRIMARY KEY(actor,scope,operation,retry_key)`
+
+### memory_proposals
+
+- `id TEXT PRIMARY KEY`
+- `space TEXT NOT NULL REFERENCES memory_spaces(id)`
+- `entry TEXT NOT NULL`
+- `base TEXT`
+- `candidate TEXT NOT NULL UNIQUE`
+- `legacy_revision TEXT UNIQUE`
+- `receipt TEXT UNIQUE REFERENCES memory_service_receipts(id)`
+- `recorded INTEGER NOT NULL CHECK(recorded>0)`
+- `UNIQUE(id,entry)`
+- `CHECK(id<>candidate AND id<>entry AND candidate<>entry)`
+- `CHECK((legacy_revision IS NULL AND receipt IS NOT NULL) OR (legacy_revision IS NOT NULL AND legacy_revision=candidate AND receipt IS NULL AND base IS NULL))`
+- `CHECK(base IS NULL OR (base<>candidate AND base<>id))`
+- `FOREIGN KEY(entry,base) REFERENCES memory_revisions(entry,id)`
+- `FOREIGN KEY(entry,legacy_revision) REFERENCES memory_revisions(entry,id)`
+- `FOREIGN KEY(id,candidate) REFERENCES memory_candidates(proposal,id) DEFERRABLE INITIALLY DEFERRED`
+
+### memory_candidates
+
+- `id TEXT PRIMARY KEY`
+- `proposal TEXT NOT NULL UNIQUE REFERENCES memory_proposals(id)`
+- `author TEXT NOT NULL REFERENCES agents(id)`
+- `client TEXT NOT NULL`
+- `project TEXT NOT NULL REFERENCES memory_projects(id)`
+- `kind TEXT NOT NULL CHECK(kind IN ('Decision','Fact','AgentPreference','OwnerPreference','Handoff','Knowledge'))`
+- `source_kind TEXT NOT NULL CHECK(source_kind IN ('OwnerInput','AgentProposal','ProjectReference'))`
+- `source_id TEXT`
+- `source_seq INTEGER REFERENCES audit_log(sequence)`
+- `expires INTEGER CHECK(expires>0)`
+- `body_hash BLOB NOT NULL CHECK(length(body_hash)=32)`
+- `title_hash BLOB CHECK(length(title_hash)=32)`
+- `UNIQUE(proposal,id)`
+- `CHECK((source_kind='ProjectReference' AND source_id IS NOT NULL AND source_seq IS NOT NULL) OR (source_kind<>'ProjectReference' AND source_id IS NULL AND source_seq IS NULL))`
+
+### memory_revision_effects
+
+- `revision TEXT PRIMARY KEY REFERENCES memory_revisions(id)`
+- `state TEXT NOT NULL CHECK(state IN ('Proposed','Active','Superseded','Archived','Rejected','Revoked','Purged'))`
+- `evidence TEXT NOT NULL CHECK(evidence IN ('Unverified','Verified','Stale','Disputed'))`
+- `deadline INTEGER NOT NULL CHECK(deadline>0)`
+- `changed_seq INTEGER NOT NULL REFERENCES audit_log(sequence) DEFERRABLE INITIALLY DEFERRED`
+
+### memory_reviews
+
+- `proposal TEXT NOT NULL`
+- `entry TEXT NOT NULL`
+- `version INTEGER NOT NULL CHECK(version BETWEEN 2 AND 9007199254740991)`
+- `action TEXT NOT NULL CHECK(action IN ('Comment','Approve','Reject','Revoke'))`
+- `reviewer TEXT NOT NULL REFERENCES agents(id)`
+- `recorded INTEGER NOT NULL CHECK(recorded>0)`
+- `evidence TEXT NOT NULL CHECK(evidence IN ('Unverified','Verified','Stale','Disputed'))`
+- `receipt TEXT NOT NULL UNIQUE REFERENCES memory_service_receipts(id)`
+- `comment_hash BLOB CHECK(length(comment_hash)=32)`
+- `result TEXT UNIQUE`
+- `PRIMARY KEY(proposal,version)`
+- `FOREIGN KEY(proposal,entry) REFERENCES memory_proposals(id,entry)`
+- `FOREIGN KEY(entry,result) REFERENCES memory_revisions(entry,id)`
+- `CHECK((action='Comment')=(comment_hash IS NOT NULL))`
+- `CHECK((action='Approve')=(result IS NOT NULL))`
+- `CHECK(action<>'Approve' OR evidence IN ('Unverified','Verified'))`
+
+### memory_candidate_data
+
+- `candidate TEXT PRIMARY KEY REFERENCES memory_candidates(id)`
+- `title TEXT NOT NULL CHECK(length(CAST(title AS BLOB)) BETWEEN 1 AND 512 AND instr(title,char(0))=0)`
+- `body TEXT NOT NULL CHECK(length(CAST(body AS BLOB)) BETWEEN 1 AND 61440 AND instr(body,char(0))=0)`
+
+### memory_review_data
+
+- `proposal TEXT NOT NULL`
+- `version INTEGER NOT NULL`
+- `comment TEXT NOT NULL CHECK(length(CAST(comment AS BLOB)) BETWEEN 1 AND 4096 AND instr(comment,char(0))=0)`
+- `PRIMARY KEY(proposal,version)`
+- `FOREIGN KEY(proposal,version) REFERENCES memory_reviews(proposal,version)`
+
+## 4. Gerbang review dan batas bukti
+
+- Pemeriksaan teks mencakup inventaris, kecocokan FK dengan PK/UNIQUE, target trigger dan indeks, keseimbangan tanda kurung, checksum dan diff. Ini tidak membuktikan bahwa SQLite dapat mempersiapkan atau menjalankan DDL. Tidak ada database yang dibuka untuk pemeriksaan tersebut.
+- Review khusus diperlukan untuk format komitmen batas, urutan proyeksi, metadata minimum setelah purge, cakupan digest, keterkaitan audit dan slot deferred. Digest teks dapat mengungkap kecocokan melalui tebakan. Jangan mengekspornya.
+- Identitas lintas tabel, UUID selain retry_key, teks UTF-8 nonblank, filter kredensial, semantik metadata, satu perubahan CAS, kelengkapan replay, bukti grant historis serta ketiadaan payload pascapurge tetap tanggung jawab validator dan Single Writer. RAISE(ABORT) membatalkan statement. Writer wajib membatalkan keseluruhan mutasi yang gagal. Tidak ada akses SQLite untuk Client.
+- Verifikasi migrasi, rollback, restart, crash, concurrency, rotasi, perubahan sumber, retensi, restore dan transport **NOT TESTED**. Tidak ada izin implementasi lanjutan dari dokumen ini.

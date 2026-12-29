@@ -1,0 +1,599 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "SINGULARITY Memory",
+    "version": "1.0",
+    "description": "P1 contract only. No routes are registered. Loopback only, exactly one Host, one actor and one independent binding proof. No query parameters or GET bodies. Strict UTF-8 JSON, 65536 bytes, depth 8, reject duplicate keys. Additional policy, byte and consent checks in MEMORY-2C.md are mandatory."
+  },
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "servers": [{"url":"http://127.0.0.1:{port}/api/v1/memory","variables":{"port":{"default":"47891"}}}],
+  "security": [{"Actor":[],"Client":[]}],
+  "paths": {
+    "/capabilities": {
+      "get": {
+        "operationId": "capabilities",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/CapabilitiesResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/proposals": {
+      "post": {
+        "operationId": "propose",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Propose"}}}},
+        "responses": {
+          "201": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/CreatedResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/proposals/inbox": {
+      "post": {
+        "operationId": "inbox",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Inbox"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/InboxPageResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/proposals/{proposal_id}": {
+      "get": {
+        "operationId": "proposal",
+        "parameters": [
+          {"$ref":"#/components/parameters/Offers"},
+          {"name":"proposal_id","in":"path","required":true,"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Id"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ProposalViewResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/proposals/{proposal_id}/review": {
+      "post": {
+        "operationId": "review",
+        "parameters": [
+          {"$ref":"#/components/parameters/Offers"},
+          {"name":"proposal_id","in":"path","required":true,"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Id"}}
+        ],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Review"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReviewedResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/search": {
+      "post": {
+        "operationId": "search",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Search"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/SearchPageResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/entries/{entry_id}": {
+      "get": {
+        "operationId": "get",
+        "parameters": [
+          {"$ref":"#/components/parameters/Offers"},
+          {"name":"entry_id","in":"path","required":true,"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Id"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/EntryResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/entries/{entry_id}/revisions/{revision_id}": {
+      "get": {
+        "operationId": "history",
+        "parameters": [
+          {"$ref":"#/components/parameters/Offers"},
+          {"name":"entry_id","in":"path","required":true,"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Id"}},
+          {"name":"revision_id","in":"path","required":true,"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Id"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/HistoryEntryResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/entries/{entry_id}/archive": {
+      "post": {
+        "operationId": "archive",
+        "parameters": [
+          {"$ref":"#/components/parameters/Offers"},
+          {"name":"entry_id","in":"path","required":true,"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Id"}}
+        ],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Retire"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/entries/{entry_id}/purge": {
+      "post": {
+        "operationId": "purge",
+        "parameters": [
+          {"$ref":"#/components/parameters/Offers"},
+          {"name":"entry_id","in":"path","required":true,"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Id"}}
+        ],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Retire"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/space": {
+      "post": {
+        "operationId": "space",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Space"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/SpaceReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/bind": {
+      "post": {
+        "operationId": "bind",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Bind"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/BindingReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/grant": {
+      "post": {
+        "operationId": "grant",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Grant"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/withdraw": {
+      "post": {
+        "operationId": "withdraw",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Withdraw"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/revoke": {
+      "post": {
+        "operationId": "revoke",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Revoke"}}}},
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/source": {
+      "post": {
+        "operationId": "source",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/SourceControl"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/evidence": {
+      "post": {
+        "operationId": "evidence",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/EvidenceControl"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/retention": {
+      "post": {
+        "operationId": "retention",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Retention"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    },
+    "/admin/export-policy": {
+      "post": {
+        "operationId": "export-policy",
+        "parameters": [{"$ref":"#/components/parameters/Offers"}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ExportPolicy"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized response only",
+            "headers": {
+              "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+            },
+            "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/ReceiptResponse"}}}
+          },
+          "400": {"$ref":"#/components/responses/Error400"},
+          "401": {"$ref":"#/components/responses/Error401"},
+          "403": {"$ref":"#/components/responses/Error403"},
+          "404": {"$ref":"#/components/responses/Error404"},
+          "409": {"$ref":"#/components/responses/Error409"},
+          "413": {"$ref":"#/components/responses/Error413"},
+          "429": {"$ref":"#/components/responses/Error429"},
+          "500": {"$ref":"#/components/responses/Error500"},
+          "503": {"$ref":"#/components/responses/Error503"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "Actor": {"type":"http","scheme":"bearer"},
+      "Client": {"type":"apiKey","in":"header","name":"Singularity-Client-Token"}
+    },
+    "parameters": {
+      "Offers": {
+        "name": "Singularity-Memory-Versions",
+        "in": "header",
+        "required": true,
+        "description": "Single header, unique canonical decimal offers. Must include 1.0.",
+        "schema": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(,(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))*$",
+          "examples": ["1.0"]
+        }
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "INVALID_REQUEST / UNSUPPORTED_VERSION / INVALID_CURSOR",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error400"}}}
+      },
+      "Error401": {
+        "description": "INVALID_CREDENTIALS",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error401"}}}
+      },
+      "Error403": {
+        "description": "FORBIDDEN",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error403"}}}
+      },
+      "Error404": {
+        "description": "NOT_FOUND",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error404"}}}
+      },
+      "Error409": {
+        "description": "CONFLICT",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error409"}}}
+      },
+      "Error413": {
+        "description": "PAYLOAD_TOO_LARGE",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error413"}}}
+      },
+      "Error429": {
+        "description": "QUOTA_EXCEEDED",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error429"}}}
+      },
+      "Error500": {
+        "description": "INTERNAL_ERROR",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error500"}}}
+      },
+      "Error503": {
+        "description": "NOT_READY / WRITER_BUSY / REQUEST_TIMEOUT / AUDIT_UNAVAILABLE",
+        "headers": {
+          "Singularity-Memory-Version": {"description":"Returned after successful negotiation.","schema":{"const":"1.0"}}
+        },
+        "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Error503"}}}
+      }
+    }
+  }
+}

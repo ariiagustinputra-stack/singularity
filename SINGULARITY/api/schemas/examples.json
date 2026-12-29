@@ -1,0 +1,1315 @@
+[
+  {
+    "schema": "Propose",
+    "valid": true,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": null,
+      "base_revision_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": null,
+      "base_revision_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": null,
+      "base_revision_id": null
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": true,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {"schema":"Inbox","valid":true,"value":{"space_id":"00000000-0000-4000-8000-000000000001"}},
+  {
+    "schema": "Inbox",
+    "valid": false,
+    "value": {"space_id":"00000000-0000-4000-8000-000000000001","actor_id":"00000000-0000-4000-8000-000000000001"}
+  },
+  {"schema":"Inbox","valid":false,"value":{}},
+  {
+    "schema": "Review",
+    "valid": true,
+    "value": {
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "comment",
+      "comment": "example",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Review",
+    "valid": false,
+    "value": {
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "comment",
+      "comment": "example",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Review",
+    "valid": false,
+    "value": {
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "comment",
+      "comment": "example"
+    }
+  },
+  {
+    "schema": "Review",
+    "valid": true,
+    "value": {
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "approve",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Review",
+    "valid": false,
+    "value": {
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "approve",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Review",
+    "valid": false,
+    "value": {
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "approve"
+    }
+  },
+  {"schema":"Search","valid":true,"value":{"space_id":"00000000-0000-4000-8000-000000000001","query":"example"}},
+  {
+    "schema": "Search",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "query": "example",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {"schema":"Search","valid":false,"value":{"space_id":"00000000-0000-4000-8000-000000000001"}},
+  {
+    "schema": "Retire",
+    "valid": true,
+    "value": {"base_revision_id":"00000000-0000-4000-8000-000000000001","retry_key":"00000000-0000-4000-8000-000000000001"}
+  },
+  {
+    "schema": "Retire",
+    "valid": false,
+    "value": {
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {"schema":"Retire","valid":false,"value":{"base_revision_id":"00000000-0000-4000-8000-000000000001"}},
+  {
+    "schema": "Space",
+    "valid": true,
+    "value": {
+      "namespace": "owner",
+      "classification": "private",
+      "project_id": null,
+      "agent_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": false,
+    "value": {
+      "namespace": "owner",
+      "classification": "private",
+      "project_id": null,
+      "agent_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": false,
+    "value": {"namespace":"owner","classification":"private","project_id":null,"agent_id":null}
+  },
+  {
+    "schema": "Space",
+    "valid": true,
+    "value": {
+      "namespace": "agent",
+      "classification": "private",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": false,
+    "value": {
+      "namespace": "agent",
+      "classification": "private",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": false,
+    "value": {
+      "namespace": "agent",
+      "classification": "private",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": true,
+    "value": {
+      "namespace": "project",
+      "classification": "project",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": false,
+    "value": {
+      "namespace": "project",
+      "classification": "project",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": false,
+    "value": {
+      "namespace": "project",
+      "classification": "project",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "agent_id": null
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": true,
+    "value": {
+      "namespace": "shared",
+      "classification": "shared",
+      "project_id": null,
+      "agent_id": null,
+      "shared_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": false,
+    "value": {
+      "namespace": "shared",
+      "classification": "shared",
+      "project_id": null,
+      "agent_id": null,
+      "shared_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Space",
+    "valid": false,
+    "value": {
+      "namespace": "shared",
+      "classification": "shared",
+      "project_id": null,
+      "agent_id": null,
+      "shared_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Bind",
+    "valid": true,
+    "value": {
+      "target_actor_id": "00000000-0000-4000-8000-000000000001",
+      "client_id": "00000000-0000-4000-8000-000000000001",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "delivery": "local",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Bind",
+    "valid": false,
+    "value": {
+      "target_actor_id": "00000000-0000-4000-8000-000000000001",
+      "client_id": "00000000-0000-4000-8000-000000000001",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "delivery": "local",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Bind",
+    "valid": false,
+    "value": {
+      "target_actor_id": "00000000-0000-4000-8000-000000000001",
+      "client_id": "00000000-0000-4000-8000-000000000001",
+      "project_id": "00000000-0000-4000-8000-000000000001",
+      "delivery": "local"
+    }
+  },
+  {
+    "schema": "Grant",
+    "valid": true,
+    "value": {
+      "binding_id": "00000000-0000-4000-8000-000000000001",
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "permission": "search",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "effect": "allow",
+      "expires_ms": 1,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Grant",
+    "valid": false,
+    "value": {
+      "binding_id": "00000000-0000-4000-8000-000000000001",
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "permission": "search",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "effect": "allow",
+      "expires_ms": 1,
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Grant",
+    "valid": false,
+    "value": {
+      "binding_id": "00000000-0000-4000-8000-000000000001",
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "permission": "search",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "effect": "allow",
+      "expires_ms": 1
+    }
+  },
+  {
+    "schema": "Withdraw",
+    "valid": true,
+    "value": {
+      "binding_id": "00000000-0000-4000-8000-000000000001",
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "permission": "search",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Withdraw",
+    "valid": false,
+    "value": {
+      "binding_id": "00000000-0000-4000-8000-000000000001",
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "permission": "search",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Withdraw",
+    "valid": false,
+    "value": {
+      "binding_id": "00000000-0000-4000-8000-000000000001",
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "permission": "search"
+    }
+  },
+  {
+    "schema": "Revoke",
+    "valid": true,
+    "value": {
+      "target": "binding",
+      "binding_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Revoke",
+    "valid": false,
+    "value": {
+      "target": "binding",
+      "binding_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {"schema":"Revoke","valid":false,"value":{"target":"binding","binding_id":"00000000-0000-4000-8000-000000000001"}},
+  {
+    "schema": "Revoke",
+    "valid": true,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Revoke",
+    "valid": false,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Revoke",
+    "valid": false,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Revoke",
+    "valid": true,
+    "value": {
+      "target": "proposal",
+      "proposal_id": "00000000-0000-4000-8000-000000000001",
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Revoke",
+    "valid": false,
+    "value": {
+      "target": "proposal",
+      "proposal_id": "00000000-0000-4000-8000-000000000001",
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Revoke",
+    "valid": false,
+    "value": {
+      "target": "proposal",
+      "proposal_id": "00000000-0000-4000-8000-000000000001",
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1
+    }
+  },
+  {
+    "schema": "SourceControl",
+    "valid": true,
+    "value": {
+      "source_id": "00000000-0000-4000-8000-000000000001",
+      "action": "register",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "SourceControl",
+    "valid": false,
+    "value": {
+      "source_id": "00000000-0000-4000-8000-000000000001",
+      "action": "register",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "SourceControl",
+    "valid": false,
+    "value": {"source_id":"00000000-0000-4000-8000-000000000001","action":"register"}
+  },
+  {
+    "schema": "EvidenceControl",
+    "valid": true,
+    "value": {
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "revision_id": "00000000-0000-4000-8000-000000000001",
+      "expected_evidence": "unverified",
+      "next_evidence": "unverified",
+      "source_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "EvidenceControl",
+    "valid": false,
+    "value": {
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "revision_id": "00000000-0000-4000-8000-000000000001",
+      "expected_evidence": "unverified",
+      "next_evidence": "unverified",
+      "source_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "EvidenceControl",
+    "valid": false,
+    "value": {
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "revision_id": "00000000-0000-4000-8000-000000000001",
+      "expected_evidence": "unverified",
+      "next_evidence": "unverified",
+      "source_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": true,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "shorten",
+      "expires_ms": 1,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "shorten",
+      "expires_ms": 1,
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "shorten",
+      "expires_ms": 1
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": true,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "archive",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "archive",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "archive"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": true,
+    "value": {
+      "target": "proposal",
+      "proposal_id": "00000000-0000-4000-8000-000000000001",
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "action": "close",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "proposal",
+      "proposal_id": "00000000-0000-4000-8000-000000000001",
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "action": "close",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "proposal",
+      "proposal_id": "00000000-0000-4000-8000-000000000001",
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "action": "close"
+    }
+  },
+  {"schema":"ExportPolicy","valid":true,"value":{"mode":"deny","retry_key":"00000000-0000-4000-8000-000000000001"}},
+  {
+    "schema": "ExportPolicy",
+    "valid": false,
+    "value": {
+      "mode": "deny",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {"schema":"ExportPolicy","valid":false,"value":{"mode":"deny"}},
+  {"schema":"EntrySelector","valid":true,"value":{"entry_id":"00000000-0000-4000-8000-000000000001"}},
+  {
+    "schema": "EntrySelector",
+    "valid": false,
+    "value": {"entry_id":"00000000-0000-4000-8000-000000000001","actor_id":"00000000-0000-4000-8000-000000000001"}
+  },
+  {"schema":"EntrySelector","valid":false,"value":{}},
+  {
+    "schema": "HistorySelector",
+    "valid": true,
+    "value": {"entry_id":"00000000-0000-4000-8000-000000000001","revision_id":"00000000-0000-4000-8000-000000000001"}
+  },
+  {
+    "schema": "HistorySelector",
+    "valid": false,
+    "value": {
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "revision_id": "00000000-0000-4000-8000-000000000001",
+      "actor_id": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {"schema":"HistorySelector","valid":false,"value":{"entry_id":"00000000-0000-4000-8000-000000000001"}},
+  {"schema":"ProposalSelector","valid":true,"value":{"proposal_id":"00000000-0000-4000-8000-000000000001"}},
+  {
+    "schema": "ProposalSelector",
+    "valid": false,
+    "value": {"proposal_id":"00000000-0000-4000-8000-000000000001","actor_id":"00000000-0000-4000-8000-000000000001"}
+  },
+  {"schema":"ProposalSelector","valid":false,"value":{}},
+  {"schema":"Empty","valid":true,"value":{}},
+  {"schema":"Empty","valid":false,"value":{"actor_id":"00000000-0000-4000-8000-000000000001"}},
+  {"schema":"Search","valid":false,"value":{"space_id":"00000000-0000-4000-8000-000000000001","query":"ok","limit":0}},
+  {"schema":"Search","valid":false,"value":{"space_id":"00000000-0000-4000-8000-000000000001","query":"ok","limit":51}},
+  {
+    "schema": "Search",
+    "valid": false,
+    "value": {"space_id":"00000000-0000-4000-8000-000000000001","query":"ok","limit":null}
+  },
+  {
+    "schema": "Search",
+    "valid": false,
+    "value": {"space_id":"00000000-0000-4000-8000-000000000001","query":"ok","cursor":null}
+  },
+  {
+    "schema": "Search",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "query": "ok",
+      "cursor": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  },
+  {"schema":"Search","valid":false,"value":{"space_id":"00000000-0000-4000-8000-000000000001","query":" "}},
+  {"schema":"Search","valid":false,"value":{"space_id":"00000000-0000-1000-8000-000000000001","query":"ok"}},
+  {"schema":"Search","valid":false,"value":{"space_id":"00000000-0000-4000-8000-00000000000F","query":"ok"}},
+  {
+    "schema": "Search",
+    "valid": true,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "query": "ok",
+      "cursor": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "limit": 50
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"agent_proposal","role":"OWNER"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": null,
+      "base_revision_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": "00000000-0000-4000-8000-000000000001",
+      "base_revision_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": null,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 0,
+      "entry_id": null,
+      "base_revision_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "decision",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "\u0000",
+      "expires_ms": 1,
+      "entry_id": null,
+      "base_revision_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Propose",
+    "valid": false,
+    "value": {
+      "space_id": "00000000-0000-4000-8000-000000000001",
+      "kind": "system",
+      "classification": "private",
+      "source": {"type":"owner_input"},
+      "title": "example",
+      "body": "example",
+      "expires_ms": 1,
+      "entry_id": null,
+      "base_revision_id": null,
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {
+    "schema": "Review",
+    "valid": false,
+    "value": {
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "approve",
+      "retry_key": "00000000-0000-4000-8000-000000000001",
+      "comment": "forbidden"
+    }
+  },
+  {
+    "schema": "Review",
+    "valid": false,
+    "value": {
+      "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+      "proposal_version": 1,
+      "base_revision_id": "00000000-0000-4000-8000-000000000001",
+      "action": "comment",
+      "retry_key": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  {"schema":"ExportPolicy","valid":false,"value":{"mode":"allow","retry_key":"00000000-0000-4000-8000-000000000001"}},
+  {
+    "schema": "Error400",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"INVALID_REQUEST"}
+  },
+  {
+    "schema": "Error400",
+    "valid": false,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"INVALID_REQUEST","debug":"private"}
+  },
+  {
+    "schema": "Error401",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"INVALID_CREDENTIALS"}
+  },
+  {
+    "schema": "Error401",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "code": "INVALID_CREDENTIALS",
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "Error403",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"FORBIDDEN"}
+  },
+  {
+    "schema": "Error403",
+    "valid": false,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"FORBIDDEN","debug":"private"}
+  },
+  {
+    "schema": "Error404",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"NOT_FOUND"}
+  },
+  {
+    "schema": "Error404",
+    "valid": false,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"NOT_FOUND","debug":"private"}
+  },
+  {
+    "schema": "Error409",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"CONFLICT"}
+  },
+  {
+    "schema": "Error409",
+    "valid": false,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"CONFLICT","debug":"private"}
+  },
+  {
+    "schema": "Error413",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"PAYLOAD_TOO_LARGE"}
+  },
+  {
+    "schema": "Error413",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "code": "PAYLOAD_TOO_LARGE",
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "Error429",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"QUOTA_EXCEEDED"}
+  },
+  {
+    "schema": "Error429",
+    "valid": false,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"QUOTA_EXCEEDED","debug":"private"}
+  },
+  {
+    "schema": "Error500",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"INTERNAL_ERROR"}
+  },
+  {
+    "schema": "Error500",
+    "valid": false,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"INTERNAL_ERROR","debug":"private"}
+  },
+  {
+    "schema": "Error503",
+    "valid": true,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"NOT_READY"}
+  },
+  {
+    "schema": "Error503",
+    "valid": false,
+    "value": {"version":"1.0","operation_id":"00000000-0000-4000-8000-000000000001","code":"NOT_READY","debug":"private"}
+  },
+  {
+    "schema": "CapabilitiesResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {"versions":["1.0"],"operations":["archive"]}
+    }
+  },
+  {
+    "schema": "CapabilitiesResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {"versions":["1.0"],"operations":["archive"]},
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "CreatedResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "receipt_id": "00000000-0000-4000-8000-000000000001",
+        "proposal_id": "00000000-0000-4000-8000-000000000001",
+        "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+        "proposal_version": 1,
+        "entry_id": "00000000-0000-4000-8000-000000000001",
+        "base_revision_id": "00000000-0000-4000-8000-000000000001"
+      }
+    }
+  },
+  {
+    "schema": "CreatedResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "receipt_id": "00000000-0000-4000-8000-000000000001",
+        "proposal_id": "00000000-0000-4000-8000-000000000001",
+        "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+        "proposal_version": 1,
+        "entry_id": "00000000-0000-4000-8000-000000000001",
+        "base_revision_id": "00000000-0000-4000-8000-000000000001"
+      },
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "InboxPageResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "items": [
+          {
+            "proposal_id": "00000000-0000-4000-8000-000000000001",
+            "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+            "proposal_version": 1,
+            "entry_id": "00000000-0000-4000-8000-000000000001",
+            "base_revision_id": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "next_cursor": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  },
+  {
+    "schema": "InboxPageResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "items": [
+          {
+            "proposal_id": "00000000-0000-4000-8000-000000000001",
+            "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+            "proposal_version": 1,
+            "entry_id": "00000000-0000-4000-8000-000000000001",
+            "base_revision_id": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "next_cursor": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "ProposalViewResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "proposal_id": "00000000-0000-4000-8000-000000000001",
+        "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+        "proposal_version": 1,
+        "entry_id": "00000000-0000-4000-8000-000000000001",
+        "base_revision_id": "00000000-0000-4000-8000-000000000001",
+        "title": {"type":"untrusted_data","text":"example"},
+        "body": {"type":"untrusted_data","text":"example"},
+        "source": {"type":"owner_input"},
+        "evidence": "unverified"
+      }
+    }
+  },
+  {
+    "schema": "ProposalViewResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "proposal_id": "00000000-0000-4000-8000-000000000001",
+        "candidate_revision_id": "00000000-0000-4000-8000-000000000001",
+        "proposal_version": 1,
+        "entry_id": "00000000-0000-4000-8000-000000000001",
+        "base_revision_id": "00000000-0000-4000-8000-000000000001",
+        "title": {"type":"untrusted_data","text":"example"},
+        "body": {"type":"untrusted_data","text":"example"},
+        "source": {"type":"owner_input"},
+        "evidence": "unverified"
+      },
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "ReviewedResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "receipt_id": "00000000-0000-4000-8000-000000000001",
+        "proposal_version": 1,
+        "revision_id": "00000000-0000-4000-8000-000000000001"
+      }
+    }
+  },
+  {
+    "schema": "ReviewedResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "receipt_id": "00000000-0000-4000-8000-000000000001",
+        "proposal_version": 1,
+        "revision_id": "00000000-0000-4000-8000-000000000001"
+      },
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "SearchPageResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "items": [
+          {
+            "entry_id": "00000000-0000-4000-8000-000000000001",
+            "revision_id": "00000000-0000-4000-8000-000000000001",
+            "kind": "decision",
+            "title": {"type":"untrusted_data","text":"example"},
+            "evidence": "unverified"
+          }
+        ],
+        "next_cursor": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  },
+  {
+    "schema": "SearchPageResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "items": [
+          {
+            "entry_id": "00000000-0000-4000-8000-000000000001",
+            "revision_id": "00000000-0000-4000-8000-000000000001",
+            "kind": "decision",
+            "title": {"type":"untrusted_data","text":"example"},
+            "evidence": "unverified"
+          }
+        ],
+        "next_cursor": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "EntryResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "entry_id": "00000000-0000-4000-8000-000000000001",
+        "revision_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "decision",
+        "title": {"type":"untrusted_data","text":"example"},
+        "evidence": "unverified",
+        "body": {"type":"untrusted_data","text":"example"},
+        "source": {"type":"owner_input"},
+        "recorded_ms": 1,
+        "approved_ms": 1,
+        "state": "active"
+      }
+    }
+  },
+  {
+    "schema": "EntryResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "entry_id": "00000000-0000-4000-8000-000000000001",
+        "revision_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "decision",
+        "title": {"type":"untrusted_data","text":"example"},
+        "evidence": "unverified",
+        "body": {"type":"untrusted_data","text":"example"},
+        "source": {"type":"owner_input"},
+        "recorded_ms": 1,
+        "approved_ms": 1,
+        "state": "active"
+      },
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "HistoryEntryResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "entry_id": "00000000-0000-4000-8000-000000000001",
+        "revision_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "decision",
+        "title": {"type":"untrusted_data","text":"example"},
+        "evidence": "unverified",
+        "body": {"type":"untrusted_data","text":"example"},
+        "source": {"type":"owner_input"},
+        "recorded_ms": 1,
+        "approved_ms": 1,
+        "state": "active"
+      }
+    }
+  },
+  {
+    "schema": "HistoryEntryResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {
+        "entry_id": "00000000-0000-4000-8000-000000000001",
+        "revision_id": "00000000-0000-4000-8000-000000000001",
+        "kind": "decision",
+        "title": {"type":"untrusted_data","text":"example"},
+        "evidence": "unverified",
+        "body": {"type":"untrusted_data","text":"example"},
+        "source": {"type":"owner_input"},
+        "recorded_ms": 1,
+        "approved_ms": 1,
+        "state": "active"
+      },
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "ReceiptResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {"receipt_id":"00000000-0000-4000-8000-000000000001"}
+    }
+  },
+  {
+    "schema": "ReceiptResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {"receipt_id":"00000000-0000-4000-8000-000000000001"},
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "SpaceReceiptResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {"receipt_id":"00000000-0000-4000-8000-000000000001","space_id":"00000000-0000-4000-8000-000000000001"}
+    }
+  },
+  {
+    "schema": "SpaceReceiptResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {"receipt_id":"00000000-0000-4000-8000-000000000001","space_id":"00000000-0000-4000-8000-000000000001"},
+      "debug": "private"
+    }
+  },
+  {
+    "schema": "BindingReceiptResponse",
+    "valid": true,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {"receipt_id":"00000000-0000-4000-8000-000000000001","binding_id":"00000000-0000-4000-8000-000000000001"}
+    }
+  },
+  {
+    "schema": "BindingReceiptResponse",
+    "valid": false,
+    "value": {
+      "version": "1.0",
+      "operation_id": "00000000-0000-4000-8000-000000000001",
+      "data": {"receipt_id":"00000000-0000-4000-8000-000000000001","binding_id":"00000000-0000-4000-8000-000000000001"},
+      "debug": "private"
+    }
+  }
+]

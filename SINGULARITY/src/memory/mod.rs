@@ -1,6 +1,7 @@
 //! Slice 2A contracts and 2B persistence. Serde encodings are internal storage formats.
 //! Inputs other than credentials originate in the trusted core, never directly in a request.
 mod policy;
+pub mod service;
 use crate::config::validate_uuid_v4;
 pub use policy::storage;
 pub use policy::{Approval, Credentials, Denied, Policy};

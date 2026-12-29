@@ -1,0 +1,720 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SINGULARITY Memory 1.0 — select a named $defs fragment",
+  "description": "Structural validation only. Reject duplicate keys, depth > 8, noncanonical numbers, byte overflow, secrets and unsafe classifications separately. Definition library, not a request schema.",
+  "not": {},
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "Time": {"type":"integer","minimum":1,"maximum":9007199254740991},
+    "Limit": {"type":"integer","minimum":1,"maximum":50,"default":20},
+    "Null": {"type":"null"},
+    "Cursor": {"type":"string","minLength":64,"maxLength":64,"pattern":"^[a-f0-9]{64}$"},
+    "Title": {"type":"string","minLength":1,"maxLength":512,"pattern":"\\S","not":{"pattern":"\\u0000"},"x-max-utf8-bytes":512},
+    "Body": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 61440,
+      "pattern": "\\S",
+      "not": {"pattern":"\\u0000"},
+      "x-max-utf8-bytes": 61440
+    },
+    "Note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "\\S",
+      "not": {"pattern":"\\u0000"},
+      "x-max-utf8-bytes": 4096
+    },
+    "Query": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "\\S",
+      "not": {"pattern":"\\u0000"},
+      "x-max-utf8-bytes": 1024,
+      "x-max-unique-terms": 32
+    },
+    "Kind": {"type":"string","enum":["decision","fact","knowledge","agent_preference","owner_preference","handoff"]},
+    "Class": {"type":"string","enum":["private","project","shared","sensitive"]},
+    "Evidence": {"type":"string","enum":["unverified","verified","stale","disputed"]},
+    "Permission": {"type":"string","enum":["search","read","history","write","update","review","delete","share","export","admin"]},
+    "Effect": {"type":"string","enum":["allow","deny"]},
+    "SourceAction": {"type":"string","enum":["register","change","withdraw"]},
+    "EntryState": {"type":"string","enum":["active","superseded"]},
+    "Verdict": {"type":"string","enum":["approve","reject"]},
+    "CloseAction": {"type":"string","enum":["close","purge"]},
+    "PrivateClass": {"type":"string","enum":["private","sensitive"]},
+    "ProjectClass": {"type":"string","enum":["project","sensitive"]},
+    "OwnerSource": {"type":"object","additionalProperties":false,"properties":{"type":{"const":"owner_input"}},"required":["type"]},
+    "AgentSource": {"type":"object","additionalProperties":false,"properties":{"type":{"const":"agent_proposal"}},"required":["type"]},
+    "ProjectSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"type":{"const":"project_reference"},"source_id":{"$ref":"#/$defs/Id"}},
+      "required": ["type","source_id"]
+    },
+    "Source": {"oneOf":[{"$ref":"#/$defs/OwnerSource"},{"$ref":"#/$defs/AgentSource"},{"$ref":"#/$defs/ProjectSource"}]},
+    "NewProposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space_id": {"$ref":"#/$defs/Id"},
+        "kind": {"$ref":"#/$defs/Kind"},
+        "classification": {"$ref":"#/$defs/Class"},
+        "source": {"$ref":"#/$defs/Source"},
+        "title": {"$ref":"#/$defs/Title"},
+        "body": {"$ref":"#/$defs/Body"},
+        "expires_ms": {"anyOf":[{"$ref":"#/$defs/Time"},{"$ref":"#/$defs/Null"}]},
+        "entry_id": {"$ref":"#/$defs/Null"},
+        "base_revision_id": {"$ref":"#/$defs/Null"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": [
+        "space_id",
+        "kind",
+        "classification",
+        "source",
+        "title",
+        "body",
+        "expires_ms",
+        "entry_id",
+        "base_revision_id",
+        "retry_key"
+      ]
+    },
+    "Correction": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space_id": {"$ref":"#/$defs/Id"},
+        "kind": {"$ref":"#/$defs/Kind"},
+        "classification": {"$ref":"#/$defs/Class"},
+        "source": {"$ref":"#/$defs/Source"},
+        "title": {"$ref":"#/$defs/Title"},
+        "body": {"$ref":"#/$defs/Body"},
+        "expires_ms": {"anyOf":[{"$ref":"#/$defs/Time"},{"$ref":"#/$defs/Null"}]},
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "base_revision_id": {"$ref":"#/$defs/Id"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": [
+        "space_id",
+        "kind",
+        "classification",
+        "source",
+        "title",
+        "body",
+        "expires_ms",
+        "entry_id",
+        "base_revision_id",
+        "retry_key"
+      ]
+    },
+    "Propose": {"oneOf":[{"$ref":"#/$defs/NewProposal"},{"$ref":"#/$defs/Correction"}]},
+    "Inbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"space_id":{"$ref":"#/$defs/Id"},"limit":{"$ref":"#/$defs/Limit"},"cursor":{"$ref":"#/$defs/Cursor"}},
+      "required": ["space_id"]
+    },
+    "Search": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "space_id": {"$ref":"#/$defs/Id"},
+        "query": {"$ref":"#/$defs/Query"},
+        "limit": {"$ref":"#/$defs/Limit"},
+        "cursor": {"$ref":"#/$defs/Cursor"}
+      },
+      "required": ["space_id","query"]
+    },
+    "Comment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "candidate_revision_id": {"$ref":"#/$defs/Id"},
+        "proposal_version": {"$ref":"#/$defs/Time"},
+        "base_revision_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"$ref":"#/$defs/Null"}]},
+        "action": {"const":"comment"},
+        "comment": {"$ref":"#/$defs/Note"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["candidate_revision_id","proposal_version","base_revision_id","action","comment","retry_key"]
+    },
+    "Decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "candidate_revision_id": {"$ref":"#/$defs/Id"},
+        "proposal_version": {"$ref":"#/$defs/Time"},
+        "base_revision_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"$ref":"#/$defs/Null"}]},
+        "action": {"$ref":"#/$defs/Verdict"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["candidate_revision_id","proposal_version","base_revision_id","action","retry_key"]
+    },
+    "Review": {"oneOf":[{"$ref":"#/$defs/Comment"},{"$ref":"#/$defs/Decision"}]},
+    "Retire": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"base_revision_id":{"$ref":"#/$defs/Id"},"retry_key":{"$ref":"#/$defs/Id"}},
+      "required": ["base_revision_id","retry_key"]
+    },
+    "OwnerSpace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"const":"owner"},
+        "classification": {"$ref":"#/$defs/PrivateClass"},
+        "project_id": {"$ref":"#/$defs/Null"},
+        "agent_id": {"$ref":"#/$defs/Null"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["namespace","classification","project_id","agent_id","retry_key"]
+    },
+    "AgentSpace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"const":"agent"},
+        "classification": {"$ref":"#/$defs/PrivateClass"},
+        "project_id": {"$ref":"#/$defs/Id"},
+        "agent_id": {"$ref":"#/$defs/Id"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["namespace","classification","project_id","agent_id","retry_key"]
+    },
+    "ProjectSpace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"const":"project"},
+        "classification": {"$ref":"#/$defs/ProjectClass"},
+        "project_id": {"$ref":"#/$defs/Id"},
+        "agent_id": {"$ref":"#/$defs/Null"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["namespace","classification","project_id","agent_id","retry_key"]
+    },
+    "SharedSpace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {"const":"shared"},
+        "classification": {"const":"shared"},
+        "project_id": {"$ref":"#/$defs/Null"},
+        "agent_id": {"$ref":"#/$defs/Null"},
+        "shared_id": {"$ref":"#/$defs/Id"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["namespace","classification","project_id","agent_id","shared_id","retry_key"]
+    },
+    "Space": {
+      "oneOf": [
+        {"$ref":"#/$defs/OwnerSpace"},
+        {"$ref":"#/$defs/AgentSpace"},
+        {"$ref":"#/$defs/ProjectSpace"},
+        {"$ref":"#/$defs/SharedSpace"}
+      ]
+    },
+    "Bind": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target_actor_id": {"$ref":"#/$defs/Id"},
+        "client_id": {"$ref":"#/$defs/Id"},
+        "project_id": {"$ref":"#/$defs/Id"},
+        "delivery": {"const":"local"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["target_actor_id","client_id","project_id","delivery","retry_key"]
+    },
+    "Withdraw": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "binding_id": {"$ref":"#/$defs/Id"},
+        "space_id": {"$ref":"#/$defs/Id"},
+        "permission": {"$ref":"#/$defs/Permission"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["binding_id","space_id","permission","retry_key"]
+    },
+    "Grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "binding_id": {"$ref":"#/$defs/Id"},
+        "space_id": {"$ref":"#/$defs/Id"},
+        "permission": {"$ref":"#/$defs/Permission"},
+        "entry_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"$ref":"#/$defs/Null"}]},
+        "effect": {"$ref":"#/$defs/Effect"},
+        "expires_ms": {"$ref":"#/$defs/Time"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["binding_id","space_id","permission","entry_id","effect","expires_ms","retry_key"]
+    },
+    "BindingRevoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"target":{"const":"binding"},"binding_id":{"$ref":"#/$defs/Id"},"retry_key":{"$ref":"#/$defs/Id"}},
+      "required": ["target","binding_id","retry_key"]
+    },
+    "EntryRevoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {"const":"entry"},
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "base_revision_id": {"$ref":"#/$defs/Id"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["target","entry_id","base_revision_id","retry_key"]
+    },
+    "ProposalRevoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {"const":"proposal"},
+        "proposal_id": {"$ref":"#/$defs/Id"},
+        "candidate_revision_id": {"$ref":"#/$defs/Id"},
+        "proposal_version": {"$ref":"#/$defs/Time"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["target","proposal_id","candidate_revision_id","proposal_version","retry_key"]
+    },
+    "Revoke": {"oneOf":[{"$ref":"#/$defs/BindingRevoke"},{"$ref":"#/$defs/EntryRevoke"},{"$ref":"#/$defs/ProposalRevoke"}]},
+    "SourceControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"source_id":{"$ref":"#/$defs/Id"},"action":{"$ref":"#/$defs/SourceAction"},"retry_key":{"$ref":"#/$defs/Id"}},
+      "required": ["source_id","action","retry_key"]
+    },
+    "EvidenceControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "revision_id": {"$ref":"#/$defs/Id"},
+        "expected_evidence": {"$ref":"#/$defs/Evidence"},
+        "next_evidence": {"$ref":"#/$defs/Evidence"},
+        "source_id": {"$ref":"#/$defs/Id"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["entry_id","revision_id","expected_evidence","next_evidence","source_id","retry_key"]
+    },
+    "Shorten": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {"const":"entry"},
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "base_revision_id": {"$ref":"#/$defs/Id"},
+        "action": {"const":"shorten"},
+        "expires_ms": {"$ref":"#/$defs/Time"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["target","entry_id","base_revision_id","action","expires_ms","retry_key"]
+    },
+    "Archive": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {"const":"entry"},
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "base_revision_id": {"$ref":"#/$defs/Id"},
+        "action": {"const":"archive"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["target","entry_id","base_revision_id","action","retry_key"]
+    },
+    "Close": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {"const":"proposal"},
+        "proposal_id": {"$ref":"#/$defs/Id"},
+        "candidate_revision_id": {"$ref":"#/$defs/Id"},
+        "proposal_version": {"$ref":"#/$defs/Time"},
+        "action": {"$ref":"#/$defs/CloseAction"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["target","proposal_id","candidate_revision_id","proposal_version","action","retry_key"]
+    },
+    "Retention": {"oneOf":[{"$ref":"#/$defs/Shorten"},{"$ref":"#/$defs/Archive"},{"$ref":"#/$defs/Close"}]},
+    "ExportPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"mode":{"const":"deny"},"retry_key":{"$ref":"#/$defs/Id"}},
+      "required": ["mode","retry_key"]
+    },
+    "EntrySelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"entry_id":{"$ref":"#/$defs/Id"}},
+      "required": ["entry_id"]
+    },
+    "HistorySelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"entry_id":{"$ref":"#/$defs/Id"},"revision_id":{"$ref":"#/$defs/Id"}},
+      "required": ["entry_id","revision_id"]
+    },
+    "ProposalSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"proposal_id":{"$ref":"#/$defs/Id"}},
+      "required": ["proposal_id"]
+    },
+    "Empty": {"type":"object","additionalProperties":false,"properties":{},"required":[]},
+    "SourceView": {
+      "oneOf": [
+        {"$ref":"#/$defs/Source"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"type":{"const":"project_reference"}},
+          "required": ["type"]
+        }
+      ]
+    },
+    "TitleData": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const":"untrusted_data"},
+        "text": {"type":"string","maxLength":512,"x-max-utf8-bytes":512,"not":{"pattern":"\\u0000"}}
+      },
+      "required": ["type","text"]
+    },
+    "BodyData": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const":"untrusted_data"},
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "pattern": "\\S",
+          "not": {"pattern":"\\u0000"},
+          "x-max-utf8-bytes": 65536
+        }
+      },
+      "required": ["type","text"]
+    },
+    "Item": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "revision_id": {"$ref":"#/$defs/Id"},
+        "kind": {"$ref":"#/$defs/Kind"},
+        "title": {"$ref":"#/$defs/TitleData"},
+        "evidence": {"$ref":"#/$defs/Evidence"},
+        "excerpt": {"$ref":"#/$defs/TitleData"}
+      },
+      "required": ["entry_id","revision_id","kind","title","evidence"]
+    },
+    "Candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "proposal_id": {"$ref":"#/$defs/Id"},
+        "candidate_revision_id": {"$ref":"#/$defs/Id"},
+        "proposal_version": {"$ref":"#/$defs/Time"},
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "base_revision_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"$ref":"#/$defs/Null"}]}
+      },
+      "required": ["proposal_id","candidate_revision_id","proposal_version","entry_id","base_revision_id"]
+    },
+    "SearchPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {"type":"array","items":{"$ref":"#/$defs/Item"},"maxItems":50},
+        "next_cursor": {"anyOf":[{"$ref":"#/$defs/Cursor"},{"$ref":"#/$defs/Null"}]}
+      },
+      "required": ["items","next_cursor"]
+    },
+    "InboxPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {"type":"array","items":{"$ref":"#/$defs/Candidate"},"maxItems":50},
+        "next_cursor": {"anyOf":[{"$ref":"#/$defs/Cursor"},{"$ref":"#/$defs/Null"}]}
+      },
+      "required": ["items","next_cursor"]
+    },
+    "Entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "revision_id": {"$ref":"#/$defs/Id"},
+        "kind": {"$ref":"#/$defs/Kind"},
+        "title": {"$ref":"#/$defs/TitleData"},
+        "evidence": {"$ref":"#/$defs/Evidence"},
+        "body": {"$ref":"#/$defs/BodyData"},
+        "source": {"$ref":"#/$defs/SourceView"},
+        "recorded_ms": {"$ref":"#/$defs/Time"},
+        "approved_ms": {"anyOf":[{"$ref":"#/$defs/Time"},{"$ref":"#/$defs/Null"}]},
+        "state": {"const":"active"}
+      },
+      "required": ["entry_id","revision_id","kind","title","evidence","body","source","recorded_ms","approved_ms","state"]
+    },
+    "HistoryEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "revision_id": {"$ref":"#/$defs/Id"},
+        "kind": {"$ref":"#/$defs/Kind"},
+        "title": {"$ref":"#/$defs/TitleData"},
+        "evidence": {"$ref":"#/$defs/Evidence"},
+        "body": {"$ref":"#/$defs/BodyData"},
+        "source": {"$ref":"#/$defs/SourceView"},
+        "recorded_ms": {"$ref":"#/$defs/Time"},
+        "approved_ms": {"anyOf":[{"$ref":"#/$defs/Time"},{"$ref":"#/$defs/Null"}]},
+        "state": {"$ref":"#/$defs/EntryState"}
+      },
+      "required": ["entry_id","revision_id","kind","title","evidence","body","source","recorded_ms","approved_ms","state"]
+    },
+    "Created": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "receipt_id": {"$ref":"#/$defs/Id"},
+        "proposal_id": {"$ref":"#/$defs/Id"},
+        "candidate_revision_id": {"$ref":"#/$defs/Id"},
+        "proposal_version": {"$ref":"#/$defs/Time"},
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "base_revision_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"$ref":"#/$defs/Null"}]}
+      },
+      "required": ["receipt_id","proposal_id","candidate_revision_id","proposal_version","entry_id","base_revision_id"]
+    },
+    "Reviewed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "receipt_id": {"$ref":"#/$defs/Id"},
+        "proposal_version": {"$ref":"#/$defs/Time"},
+        "revision_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"$ref":"#/$defs/Null"}]}
+      },
+      "required": ["receipt_id","proposal_version","revision_id"]
+    },
+    "ProposalView": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "proposal_id": {"$ref":"#/$defs/Id"},
+        "candidate_revision_id": {"$ref":"#/$defs/Id"},
+        "proposal_version": {"$ref":"#/$defs/Time"},
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "base_revision_id": {"anyOf":[{"$ref":"#/$defs/Id"},{"$ref":"#/$defs/Null"}]},
+        "title": {"$ref":"#/$defs/TitleData"},
+        "body": {"$ref":"#/$defs/BodyData"},
+        "source": {"$ref":"#/$defs/SourceView"},
+        "evidence": {"$ref":"#/$defs/Evidence"}
+      },
+      "required": [
+        "proposal_id",
+        "candidate_revision_id",
+        "proposal_version",
+        "entry_id",
+        "base_revision_id",
+        "title",
+        "body",
+        "source",
+        "evidence"
+      ]
+    },
+    "Receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"receipt_id":{"$ref":"#/$defs/Id"}},
+      "required": ["receipt_id"]
+    },
+    "SpaceReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"receipt_id":{"$ref":"#/$defs/Id"},"space_id":{"$ref":"#/$defs/Id"}},
+      "required": ["receipt_id","space_id"]
+    },
+    "BindingReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"receipt_id":{"$ref":"#/$defs/Id"},"binding_id":{"$ref":"#/$defs/Id"}},
+      "required": ["receipt_id","binding_id"]
+    },
+    "Capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "versions": {"const":["1.0"]},
+        "operations": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "archive",
+              "bind",
+              "capabilities",
+              "evidence",
+              "export-policy",
+              "get",
+              "grant",
+              "history",
+              "inbox",
+              "proposal",
+              "propose",
+              "purge",
+              "retention",
+              "review",
+              "revoke",
+              "search",
+              "source",
+              "space",
+              "withdraw"
+            ]
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": ["versions","operations"]
+    },
+    "Error400": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"enum":["1.0",null]},
+        "operation_id": {"$ref":"#/$defs/Id"},
+        "code": {"enum":["INVALID_REQUEST","UNSUPPORTED_VERSION","INVALID_CURSOR"]}
+      },
+      "required": ["version","operation_id","code"]
+    },
+    "Error401": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"enum":["1.0",null]},"operation_id":{"$ref":"#/$defs/Id"},"code":{"enum":["INVALID_CREDENTIALS"]}},
+      "required": ["version","operation_id","code"]
+    },
+    "Error403": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"enum":["1.0",null]},"operation_id":{"$ref":"#/$defs/Id"},"code":{"enum":["FORBIDDEN"]}},
+      "required": ["version","operation_id","code"]
+    },
+    "Error404": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"enum":["1.0",null]},"operation_id":{"$ref":"#/$defs/Id"},"code":{"enum":["NOT_FOUND"]}},
+      "required": ["version","operation_id","code"]
+    },
+    "Error409": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"enum":["1.0",null]},"operation_id":{"$ref":"#/$defs/Id"},"code":{"enum":["CONFLICT"]}},
+      "required": ["version","operation_id","code"]
+    },
+    "Error413": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"enum":["1.0",null]},"operation_id":{"$ref":"#/$defs/Id"},"code":{"enum":["PAYLOAD_TOO_LARGE"]}},
+      "required": ["version","operation_id","code"]
+    },
+    "Error429": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"enum":["1.0",null]},"operation_id":{"$ref":"#/$defs/Id"},"code":{"enum":["QUOTA_EXCEEDED"]}},
+      "required": ["version","operation_id","code"]
+    },
+    "Error500": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"enum":["1.0",null]},"operation_id":{"$ref":"#/$defs/Id"},"code":{"enum":["INTERNAL_ERROR"]}},
+      "required": ["version","operation_id","code"]
+    },
+    "Error503": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"enum":["1.0",null]},
+        "operation_id": {"$ref":"#/$defs/Id"},
+        "code": {"enum":["NOT_READY","WRITER_BUSY","REQUEST_TIMEOUT","AUDIT_UNAVAILABLE"]}
+      },
+      "required": ["version","operation_id","code"]
+    },
+    "CapabilitiesResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/Capabilities"}},
+      "required": ["version","operation_id","data"]
+    },
+    "CreatedResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/Created"}},
+      "required": ["version","operation_id","data"]
+    },
+    "InboxPageResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/InboxPage"}},
+      "required": ["version","operation_id","data"]
+    },
+    "ProposalViewResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/ProposalView"}},
+      "required": ["version","operation_id","data"]
+    },
+    "ReviewedResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/Reviewed"}},
+      "required": ["version","operation_id","data"]
+    },
+    "SearchPageResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/SearchPage"}},
+      "required": ["version","operation_id","data"]
+    },
+    "EntryResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/Entry"}},
+      "required": ["version","operation_id","data"]
+    },
+    "HistoryEntryResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/HistoryEntry"}},
+      "required": ["version","operation_id","data"]
+    },
+    "ReceiptResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/Receipt"}},
+      "required": ["version","operation_id","data"]
+    },
+    "SpaceReceiptResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/SpaceReceipt"}},
+      "required": ["version","operation_id","data"]
+    },
+    "BindingReceiptResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"version":{"const":"1.0"},"operation_id":{"$ref":"#/$defs/Id"},"data":{"$ref":"#/$defs/BindingReceipt"}},
+      "required": ["version","operation_id","data"]
+    }
+  }
+}

@@ -169,11 +169,16 @@ impl<'db> Policy<'db> {
     }
 
     fn in_scope(&self, b: Binding, scope: Scope) -> bool {
+        Self::matches_scope(self.owner, b, scope)
+    }
+
+    // Shared by the 2A engine and P1's pure prerequisite model.
+    pub(super) fn matches_scope(owner: ActorId, b: Binding, scope: Scope) -> bool {
         scope.valid()
             && match scope.namespace {
-                Namespace::Owner => b.actor == self.owner,
+                Namespace::Owner => b.actor == owner,
                 Namespace::Agent { project, actor } => {
-                    b.project == project && b.actor == actor && actor != self.owner
+                    b.project == project && b.actor == actor && actor != owner
                 }
                 Namespace::Project(p) => b.project == p,
                 Namespace::Shared(_) => true, // Exact recipient binding still needs a grant.
@@ -274,8 +279,19 @@ impl<'db> Policy<'db> {
         p: Permission,
         now: i64,
     ) -> bool {
+        Self::matches_rules(&self.rules, binding, scope, entry, p, now)
+    }
+
+    pub(super) fn matches_rules(
+        rules: &[Rule],
+        binding: Binding,
+        scope: Scope,
+        entry: Option<EntryId>,
+        p: Permission,
+        now: i64,
+    ) -> bool {
         let mut allow = false;
-        for rule in &self.rules {
+        for rule in rules {
             if rule.binding != binding
                 || rule.scope != scope
                 || rule.permission != p

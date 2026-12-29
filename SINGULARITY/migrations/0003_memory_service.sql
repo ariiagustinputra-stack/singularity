@@ -65,9 +65,21 @@ WHEN NEW.action='MEMORY_COMMIT' AND NOT EXISTS (
       AND json_extract(NEW.payload,'$.snapshot') NOT GLOB '*[^0-9a-f]*'
       AND json_type(NEW.payload,'$.delta')='object'
       AND json_type(NEW.payload,'$.event')='text'
+      -- A service mutation always has its own receipt. A retry/read/denial
+      -- cannot claim this slot or return the prior receipt as a new one.
+      AND ((substr(json_extract(NEW.payload,'$.event'),1,4)='1.0/') =
+           EXISTS (SELECT 1 FROM memory_service_receipts WHERE audit_seq=NEW.sequence))
+      AND ((json_type(NEW.payload,'$.delta.receipt_id') IS NOT NULL) =
+           EXISTS (SELECT 1 FROM memory_service_receipts WHERE audit_seq=NEW.sequence))
       AND NOT EXISTS (SELECT 1 FROM memory_service_receipts r
           WHERE r.audit_seq=NEW.sequence AND (r.actor IS NOT NEW.actor_id
             OR r.id IS NOT json_extract(NEW.payload,'$.delta.receipt_id')
+            OR r.scope IS NOT json_extract(NEW.payload,'$.delta.scope')
+            OR r.target IS NOT json_extract(NEW.payload,'$.delta.target')
+            OR r.binding IS NOT json_extract(NEW.payload,'$.delta.binding_id')
+            OR r.client IS NOT json_extract(NEW.payload,'$.delta.client_id')
+            OR r.project IS NOT json_extract(NEW.payload,'$.delta.project_id')
+            OR lower(hex(r.digest)) IS NOT json_extract(NEW.payload,'$.delta.digest')
             OR r.operation IS NOT json_extract(NEW.payload,'$.event')))
       AND ((NEW.sequence=t.transition_seq AND json_extract(NEW.payload,'$.event')='transition'
             AND NEW.prev_hash=t.audit_hash)
@@ -89,6 +101,10 @@ CREATE TABLE memory_binding_handles (
 -- Stored scope is either the exact space ID or the reserved non-ID '@owner'.
 CREATE TABLE memory_service_receipts (
     actor TEXT NOT NULL REFERENCES agents(id),
+    binding TEXT NOT NULL,
+    client TEXT NOT NULL,
+    project TEXT NOT NULL REFERENCES memory_projects(id),
+    target TEXT NOT NULL CHECK(length(target)>0 AND instr(target,char(0))=0),
     scope TEXT NOT NULL,
     operation TEXT NOT NULL CHECK(operation IN (
         '1.0/propose','1.0/review','1.0/archive','1.0/purge','1.0/space',
@@ -106,11 +122,15 @@ CREATE TABLE memory_service_receipts (
 ) STRICT;
 CREATE TRIGGER memory_service_scope BEFORE INSERT ON memory_service_receipts
 WHEN NOT EXISTS (SELECT 1 FROM memory_transition WHERE transition_seq<NEW.audit_seq)
-  OR NEW.audit_seq<=(SELECT max(sequence) FROM audit_log)
+  OR NEW.audit_seq IS NOT (SELECT max(sequence)+1 FROM audit_log)
+  OR NOT EXISTS (SELECT 1 FROM memory_binding_handles h WHERE h.id=NEW.binding
+      AND h.actor=NEW.actor AND h.client=NEW.client AND h.project=NEW.project)
   OR CASE WHEN NEW.scope='@owner' THEN
     NEW.operation NOT IN ('1.0/space','1.0/bind','1.0/revoke','1.0/source','1.0/export-policy')
     OR NOT EXISTS (SELECT 1 FROM memory_catalog WHERE owner=NEW.actor)
-ELSE NOT EXISTS (SELECT 1 FROM memory_spaces WHERE id=NEW.scope) END
+ELSE NEW.operation IN ('1.0/space','1.0/bind','1.0/source','1.0/export-policy')
+    OR NOT EXISTS (SELECT 1 FROM memory_spaces WHERE id=NEW.scope
+                   AND (project IS NULL OR project=NEW.project)) END
 BEGIN SELECT RAISE(ABORT,'invalid receipt scope'); END;
 CREATE TRIGGER memory_append_closed BEFORE INSERT ON memory_receipts
 BEGIN SELECT RAISE(ABORT,'v2 append closed'); END;
@@ -141,7 +161,8 @@ CREATE INDEX memory_parallel ON memory_proposals(entry,base);
 CREATE TRIGGER memory_proposal_basis BEFORE INSERT ON memory_proposals
 WHEN NEW.receipt IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM memory_service_receipts WHERE id=NEW.receipt
-      AND scope=NEW.space AND operation='1.0/propose')
+      AND scope=NEW.space AND operation='1.0/propose' AND target=NEW.id
+      AND audit_seq=(SELECT max(sequence)+1 FROM audit_log))
   OR CASE
     WHEN NEW.legacy_revision IS NOT NULL THEN NOT EXISTS (
         SELECT 1 FROM memory_entries e JOIN memory_revisions r ON r.entry=e.id AND r.id=e.current_id
@@ -180,7 +201,8 @@ WHEN NOT EXISTS (
     SELECT 1 FROM memory_proposals p WHERE p.id=NEW.proposal AND p.candidate=NEW.id
       AND (NEW.expires IS NULL OR NEW.expires>p.recorded)
       AND ((p.legacy_revision IS NULL AND NEW.title_hash IS NOT NULL
-            AND EXISTS (SELECT 1 FROM memory_service_receipts WHERE id=p.receipt AND actor=NEW.author)
+            AND EXISTS (SELECT 1 FROM memory_service_receipts WHERE id=p.receipt AND actor=NEW.author
+                        AND client=NEW.client AND project=NEW.project)
             AND NOT EXISTS (SELECT 1 FROM memory_revisions WHERE id=NEW.id))
         OR (p.legacy_revision IS NOT NULL AND NEW.title_hash IS NULL
             AND EXISTS (SELECT 1 FROM memory_revisions WHERE id=NEW.id AND author=NEW.author)))
@@ -197,8 +219,29 @@ CREATE TABLE memory_revision_effects (
     changed_seq INTEGER NOT NULL REFERENCES audit_log(sequence) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
 CREATE INDEX memory_effect_deadline ON memory_revision_effects(state,deadline);
+-- An initial Purged row is possible only in the verified legacy projection.
+CREATE TRIGGER memory_effect_origin BEFORE INSERT ON memory_revision_effects
+WHEN NOT EXISTS (
+    SELECT 1 FROM memory_transition t WHERE t.transition_seq=NEW.changed_seq
+      AND t.audit_seq=(SELECT max(sequence) FROM audit_log)
+) AND NOT EXISTS (
+    SELECT 1 FROM memory_reviews d JOIN memory_proposals p ON p.id=d.proposal
+    JOIN memory_service_receipts r ON r.id=d.receipt
+    WHERE d.result=NEW.revision AND p.legacy_revision IS NULL AND NEW.state='Active'
+      AND r.audit_seq=NEW.changed_seq AND NEW.changed_seq=(SELECT max(sequence)+1 FROM audit_log)
+)
+BEGIN SELECT RAISE(ABORT,'invalid effect origin'); END;
 CREATE TRIGGER memory_effect_step BEFORE UPDATE ON memory_revision_effects
 WHEN NEW.revision<>OLD.revision OR NEW.changed_seq<=OLD.changed_seq OR OLD.state='Purged'
+  OR NEW.changed_seq IS NOT (SELECT max(sequence)+1 FROM audit_log)
+  OR (NEW.state='Purged' AND NOT EXISTS (
+      SELECT 1 FROM memory_service_receipts t JOIN memory_revisions r ON r.id=OLD.revision
+      JOIN memory_entries e ON e.id=r.entry AND e.space=t.scope
+      WHERE t.audit_seq=NEW.changed_seq AND (
+          (t.operation='1.0/purge' AND t.target=e.id)
+          OR (t.operation='1.0/retention' AND EXISTS (
+              SELECT 1 FROM memory_proposals p WHERE p.id=t.target AND p.entry=e.id
+                AND p.legacy_revision=r.id)))))
   OR (NEW.deadline>OLD.deadline AND NOT (OLD.state='Proposed' AND NEW.state='Active'))
   OR NOT (NEW.state=OLD.state
     OR (OLD.state='Proposed' AND NEW.state IN ('Active','Rejected','Revoked'))
@@ -223,7 +266,7 @@ CREATE TABLE memory_reviews (
     result TEXT UNIQUE,
     PRIMARY KEY(proposal,version),
     FOREIGN KEY(proposal,entry) REFERENCES memory_proposals(id,entry),
-    FOREIGN KEY(entry,result) REFERENCES memory_revisions(entry,id),
+    FOREIGN KEY(entry,result) REFERENCES memory_revisions(entry,id) DEFERRABLE INITIALLY DEFERRED,
     CHECK((action='Comment')=(comment_hash IS NOT NULL)),
     CHECK((action='Approve')=(result IS NOT NULL)),
     CHECK(action<>'Approve' OR evidence IN ('Unverified','Verified'))
@@ -236,28 +279,28 @@ WHEN NEW.version<>1+coalesce((SELECT max(version) FROM memory_reviews WHERE prop
     SELECT 1 FROM memory_proposals p JOIN memory_service_receipts t ON t.id=NEW.receipt
     WHERE p.id=NEW.proposal AND p.entry=NEW.entry AND NEW.recorded>=p.recorded
       AND t.actor=NEW.reviewer AND t.scope=p.space
+      AND t.target=p.id AND t.audit_seq=(SELECT max(sequence)+1 FROM audit_log)
       AND (NEW.action='Comment' OR EXISTS (SELECT 1 FROM memory_catalog WHERE owner=NEW.reviewer))
       AND ((NEW.action='Revoke' AND t.operation IN ('1.0/revoke','1.0/retention'))
         OR (NEW.action<>'Revoke' AND t.operation='1.0/review')))
 BEGIN SELECT RAISE(ABORT,'invalid review'); END;
--- Insert the new revision first. For corrections the old head is still active
--- here. For a first publication stage the entry first (deferred current_id FK).
+-- Decide first. The deferred result FK must resolve before COMMIT.
+-- A native result must be fresh. Legacy promotion must reuse the exact head.
 CREATE TRIGGER memory_publication BEFORE INSERT ON memory_reviews
 WHEN NEW.action='Approve' AND NOT EXISTS (
     SELECT 1 FROM memory_proposals p JOIN memory_candidates c ON c.proposal=p.id
-    JOIN memory_revisions r ON r.entry=p.entry AND r.id=NEW.result
     LEFT JOIN memory_entries e ON e.id=p.entry
-    LEFT JOIN memory_revisions b ON b.entry=p.entry AND b.id=p.base
     WHERE p.id=NEW.proposal
-      AND r.author=c.author AND r.recorded=p.recorded
       AND (c.expires IS NULL OR NEW.recorded<c.expires)
-      AND ((p.legacy_revision IS NOT NULL AND r.id=p.legacy_revision
-            AND e.space=p.space AND e.current_id=r.id AND e.status='Proposed')
-        OR (p.legacy_revision IS NULL AND r.id<>c.id AND r.id<>p.id AND r.id<>p.entry
-            AND ((p.base IS NULL AND e.space=p.space AND e.current_id=r.id
-                  AND e.status='Active' AND r.ordinal=1 AND r.parent IS NULL)
+      AND ((p.legacy_revision=NEW.result AND e.space=p.space
+            AND e.current_id=NEW.result AND e.status='Proposed'
+            AND EXISTS (SELECT 1 FROM memory_content WHERE revision=NEW.result))
+        OR (p.legacy_revision IS NULL
+            AND NOT EXISTS (SELECT 1 FROM memory_revisions WHERE id=NEW.result)
+            AND EXISTS (SELECT 1 FROM memory_candidate_data WHERE candidate=c.id)
+            AND ((p.base IS NULL AND e.id IS NULL)
               OR (p.base IS NOT NULL AND e.space=p.space AND e.current_id=p.base
-                  AND e.status='Active' AND r.parent=p.base AND r.ordinal=b.ordinal+1))))
+                  AND e.status='Active' AND e.expires>NEW.recorded))))
 )
 BEGIN SELECT RAISE(ABORT,'invalid publication'); END;
 
@@ -281,9 +324,25 @@ CREATE TABLE memory_review_data (
 CREATE UNIQUE INDEX memory_target_purge ON memory_tombstones(target)
     WHERE kind='Purged' AND (target GLOB 'proposal:*' OR target GLOB 'revision:*');
 CREATE TRIGGER memory_purge_target BEFORE INSERT ON memory_tombstones
-WHEN NEW.kind='Purged' AND NOT (
+WHEN NEW.kind='Purged' AND (NOT EXISTS (
+    SELECT 1 FROM memory_service_receipts r JOIN memory_catalog c ON c.owner=r.actor
+    WHERE r.audit_seq=(SELECT max(sequence)+1 FROM audit_log) AND NEW.generation=c.generation
+      AND ((r.operation='1.0/purge' AND EXISTS (
+              SELECT 1 FROM memory_entries e WHERE e.id=r.target AND e.space=r.scope
+                AND e.status='Purged' AND (NEW.target=e.id
+                  OR EXISTS (SELECT 1 FROM memory_revisions v WHERE v.entry=e.id
+                      AND NEW.target='revision:'||v.id)
+                  OR EXISTS (SELECT 1 FROM memory_proposals p WHERE p.entry=e.id
+                      AND NEW.target='proposal:'||p.id))))
+        OR (r.operation='1.0/retention' AND EXISTS (
+              SELECT 1 FROM memory_proposals p WHERE p.id=r.target AND p.space=r.scope
+                AND (NEW.target='proposal:'||p.id OR NEW.target='revision:'||p.legacy_revision)
+                AND EXISTS (SELECT 1 FROM memory_reviews d WHERE d.proposal=p.id
+                    AND d.action IN ('Reject','Revoke')))))
+) OR NOT (
     EXISTS (SELECT 1 FROM memory_revision_effects x
-        WHERE NEW.target='revision:'||x.revision AND x.state='Purged')
+        WHERE NEW.target='revision:'||x.revision AND x.state='Purged'
+          AND x.changed_seq=(SELECT max(sequence)+1 FROM audit_log))
     OR EXISTS (
         SELECT 1 FROM memory_reviews d JOIN memory_proposals p ON p.id=d.proposal
         WHERE NEW.target='proposal:'||p.id AND d.action<>'Comment'
@@ -292,10 +351,27 @@ WHEN NEW.kind='Purged' AND NOT (
                 AND t.target='revision:'||coalesce(d.result,p.legacy_revision))))
     OR EXISTS (SELECT 1 FROM memory_entries WHERE id=NEW.target AND status='Purged'
         AND instr(NEW.target,':')=0)
-)
+))
 BEGIN SELECT RAISE(ABORT,'invalid purge target'); END;
+-- The marker and removal of its own payload are one statement. Never
+-- follow a losing proposal's base to its parent or delete by entry here.
+CREATE TRIGGER memory_purge_payload AFTER INSERT ON memory_tombstones
+WHEN NEW.kind='Purged'
+BEGIN
+    DELETE FROM memory_content WHERE NEW.target='revision:'||revision;
+    DELETE FROM memory_candidate_data WHERE candidate IN (
+        SELECT candidate FROM memory_proposals WHERE NEW.target='proposal:'||id);
+    DELETE FROM memory_review_data WHERE NEW.target='proposal:'||proposal;
+    SELECT RAISE(ABORT,'purge payload remains') WHERE
+        EXISTS (SELECT 1 FROM memory_content WHERE NEW.target='revision:'||revision)
+        OR EXISTS (SELECT 1 FROM memory_candidate_data v JOIN memory_proposals p
+            ON p.candidate=v.candidate WHERE NEW.target='proposal:'||p.id)
+        OR EXISTS (SELECT 1 FROM memory_review_data WHERE NEW.target='proposal:'||proposal);
+END;
 CREATE TRIGGER memory_candidate_insert BEFORE INSERT ON memory_candidate_data
 WHEN NOT EXISTS (SELECT 1 FROM memory_proposals p WHERE p.candidate=NEW.candidate
+    AND NOT EXISTS (SELECT 1 FROM memory_tombstones
+        WHERE kind='Purged' AND target='proposal:'||p.id)
     AND p.legacy_revision IS NULL AND NOT EXISTS (
         SELECT 1 FROM memory_reviews WHERE proposal=p.id))
 BEGIN SELECT RAISE(ABORT,'closed candidate'); END;
@@ -303,6 +379,8 @@ CREATE TRIGGER memory_comment_insert BEFORE INSERT ON memory_review_data
 WHEN NOT EXISTS (SELECT 1 FROM memory_reviews WHERE proposal=NEW.proposal
     AND version=NEW.version AND action='Comment')
     OR EXISTS (SELECT 1 FROM memory_reviews WHERE proposal=NEW.proposal AND action<>'Comment')
+    OR EXISTS (SELECT 1 FROM memory_tombstones
+        WHERE kind='Purged' AND target='proposal:'||NEW.proposal)
 BEGIN SELECT RAISE(ABORT,'closed comment'); END;
 CREATE TRIGGER memory_candidate_delete BEFORE DELETE ON memory_candidate_data
 WHEN NOT EXISTS (SELECT 1 FROM memory_proposals p JOIN memory_tombstones t
@@ -323,21 +401,31 @@ BEGIN SELECT RAISE(ABORT,'revision purge required'); END;
 CREATE TRIGGER memory_body_closed BEFORE INSERT ON memory_content
 BEGIN SELECT RAISE(ABORT,'legacy content closed'); END;
 
--- Reject direct active append. Native publication must finish with a review
--- in the same transaction; the reverse direction is checked by replay.
+-- Native first publication stages the entry after approval, before revision.
 CREATE TRIGGER memory_entry_reservation BEFORE INSERT ON memory_entries
 WHEN NEW.status<>'Active' OR NEW.expires<=0 OR NOT EXISTS (
     SELECT 1 FROM memory_proposals p WHERE p.entry=NEW.id AND p.space=NEW.space
       AND p.base IS NULL AND p.legacy_revision IS NULL
-      AND NOT EXISTS (SELECT 1 FROM memory_reviews WHERE proposal=p.id AND action<>'Comment'))
+      AND EXISTS (SELECT 1 FROM memory_reviews WHERE proposal=p.id AND action='Approve'
+                  AND result=NEW.current_id))
 BEGIN SELECT RAISE(ABORT,'reservation required'); END;
 CREATE TRIGGER memory_entry_identity BEFORE UPDATE ON memory_entries
 WHEN NEW.id<>OLD.id OR NEW.space<>OLD.space OR OLD.status='Purged' OR NEW.expires<=0
+    OR (NEW.status='Purged' AND NOT EXISTS (
+        SELECT 1 FROM memory_service_receipts t WHERE t.scope=OLD.space
+          AND t.audit_seq=(SELECT max(sequence)+1 FROM audit_log)
+          AND ((t.operation='1.0/purge' AND t.target=OLD.id)
+            OR (t.operation='1.0/retention' AND EXISTS (
+                SELECT 1 FROM memory_proposals p WHERE p.id=t.target AND p.entry=OLD.id
+                  AND p.legacy_revision=OLD.current_id)))))
     OR (NEW.current_id=OLD.current_id AND NEW.expires>OLD.expires
         AND NOT (OLD.status='Proposed' AND NEW.status='Active'))
     OR (NEW.current_id<>OLD.current_id AND NOT EXISTS (
         SELECT 1 FROM memory_reviews d JOIN memory_proposals p ON p.id=d.proposal
+        JOIN memory_revisions r ON r.entry=p.entry AND r.id=d.result AND r.parent=p.base
+        JOIN memory_service_receipts t ON t.id=d.receipt
         WHERE d.result=NEW.current_id AND p.entry=OLD.id AND p.base=OLD.current_id
+          AND t.audit_seq=(SELECT max(sequence)+1 FROM audit_log)
           AND OLD.status='Active' AND NEW.status='Active'))
     OR (NEW.current_id=OLD.current_id AND NOT (
         NEW.status=OLD.status
@@ -357,11 +445,99 @@ WHEN EXISTS (SELECT 1 FROM memory_candidates WHERE id=NEW.id)
         SELECT 1 FROM memory_proposals p JOIN memory_candidates c ON c.proposal=p.id
         JOIN memory_entries e ON e.id=p.entry AND e.space=p.space
         JOIN memory_candidate_data v ON v.candidate=c.id
+        JOIN memory_reviews d ON d.proposal=p.id AND d.action='Approve' AND d.result=NEW.id
+        JOIN memory_service_receipts t ON t.id=d.receipt
+        LEFT JOIN memory_revisions b ON b.entry=p.entry AND b.id=p.base
         WHERE p.entry=NEW.entry AND p.base IS NEW.parent AND p.legacy_revision IS NULL
           AND e.status='Active' AND e.current_id=coalesce(p.base,NEW.id)
           AND c.author=NEW.author AND p.recorded=NEW.recorded
-          AND NOT EXISTS (SELECT 1 FROM memory_reviews WHERE proposal=p.id AND action<>'Comment'))
+          AND t.audit_seq=(SELECT max(sequence)+1 FROM audit_log)
+          AND ((p.base IS NULL AND NEW.ordinal=1)
+            OR (p.base IS NOT NULL AND NEW.ordinal=b.ordinal+1)))
 BEGIN SELECT RAISE(ABORT,'fresh candidate required'); END;
+
+-- Check the current decision, not the final head of a later generation.
+CREATE TRIGGER memory_result_seal AFTER INSERT ON audit_log
+WHEN NEW.action='MEMORY_COMMIT' AND EXISTS (
+    SELECT 1 FROM memory_service_receipts t WHERE t.audit_seq=NEW.sequence AND (
+        (t.operation='1.0/propose' AND NOT EXISTS (
+            SELECT 1 FROM memory_proposals p JOIN memory_candidate_data v ON v.candidate=p.candidate
+            WHERE p.id=t.target AND p.receipt=t.id))
+        OR (t.operation='1.0/review' AND NOT EXISTS (
+            SELECT 1 FROM memory_reviews WHERE receipt=t.id))
+        OR (t.operation IN ('1.0/archive','1.0/evidence') AND NOT EXISTS (
+            SELECT 1 FROM memory_entries WHERE id=t.target AND space=t.scope))
+        OR (t.operation='1.0/retention' AND json_extract(NEW.payload,'$.delta.action')='close'
+            AND NOT EXISTS (SELECT 1 FROM memory_reviews WHERE receipt=t.id AND action='Revoke'))
+        OR (t.operation='1.0/retention' AND json_extract(NEW.payload,'$.delta.action') IN ('shorten','archive')
+            AND NOT EXISTS (SELECT 1 FROM memory_entries WHERE id=t.target AND space=t.scope))
+        OR EXISTS (
+            SELECT 1 FROM memory_reviews d JOIN memory_proposals p ON p.id=d.proposal
+            WHERE d.receipt=t.id AND (
+                (d.action='Comment' AND NOT EXISTS (SELECT 1 FROM memory_review_data v
+                    WHERE v.proposal=d.proposal AND v.version=d.version))
+                OR (d.action='Approve' AND NOT EXISTS (
+                    SELECT 1 FROM memory_entries e JOIN memory_revisions r
+                      ON r.entry=e.id AND r.id=e.current_id
+                    JOIN memory_revision_effects x ON x.revision=r.id
+                    WHERE e.id=p.entry AND e.space=p.space AND e.current_id=d.result
+                      AND e.status='Active' AND x.state='Active' AND x.changed_seq=NEW.sequence
+                      AND x.deadline=e.expires AND x.deadline>d.recorded
+                      AND x.evidence=d.evidence
+                      AND (p.base IS NULL OR EXISTS (
+                          SELECT 1 FROM memory_revision_effects old_effect
+                          WHERE old_effect.revision=p.base AND old_effect.state='Superseded'
+                            AND old_effect.changed_seq=NEW.sequence))))))
+    ))
+BEGIN SELECT RAISE(ABORT,'incomplete service result'); END;
+
+-- For entry purge prove the entire closure, including parallel losers.
+-- Already purged children keep their original markers and generation.
+CREATE TRIGGER memory_purge_seal AFTER INSERT ON audit_log
+WHEN NEW.action='MEMORY_COMMIT' AND EXISTS (
+    SELECT 1 FROM memory_service_receipts t WHERE t.audit_seq=NEW.sequence AND (
+      (t.operation='1.0/retention' AND (
+          coalesce(json_extract(NEW.payload,'$.delta.action'),'') NOT IN ('archive','shorten','close','purge')
+          OR (json_extract(NEW.payload,'$.delta.action')<>'purge' AND EXISTS (
+              SELECT 1 FROM memory_proposals p JOIN memory_entries e ON e.id=p.entry
+              JOIN memory_revision_effects x ON x.revision=p.legacy_revision
+              WHERE p.id=t.target AND (e.status='Purged' OR x.state='Purged')))
+          OR ((json_extract(NEW.payload,'$.delta.action')='purge') <>
+              EXISTS (SELECT 1 FROM memory_tombstones WHERE kind='Purged'
+                  AND generation=(SELECT generation FROM memory_catalog)))))
+      OR (t.operation='1.0/purge' AND NOT EXISTS (
+          SELECT 1 FROM memory_entries e JOIN memory_tombstones m ON m.target=e.id
+          WHERE e.id=t.target AND e.space=t.scope AND e.status='Purged'
+            AND m.kind='Purged' AND m.generation=(SELECT generation FROM memory_catalog)))
+      OR (t.operation='1.0/retention' AND json_extract(NEW.payload,'$.delta.action')='purge'
+          AND NOT EXISTS (
+              SELECT 1 FROM memory_tombstones m JOIN memory_proposals p ON p.id=t.target
+              WHERE m.kind='Purged' AND m.target='proposal:'||p.id AND p.space=t.scope
+                AND m.generation=(SELECT generation FROM memory_catalog)
+                AND (p.legacy_revision IS NULL OR EXISTS (
+                    SELECT 1 FROM memory_entries e WHERE e.id=p.entry
+                      AND e.current_id=p.legacy_revision AND e.status='Purged'))))
+      OR EXISTS (
+          SELECT 1 FROM memory_proposals p WHERE
+            ((t.operation='1.0/purge' AND p.entry=t.target)
+              OR (t.operation='1.0/retention' AND p.id=t.target
+                  AND json_extract(NEW.payload,'$.delta.action')='purge'))
+            AND (NOT EXISTS (SELECT 1 FROM memory_tombstones m
+                    WHERE m.kind='Purged' AND m.target='proposal:'||p.id)
+              OR EXISTS (SELECT 1 FROM memory_candidate_data WHERE candidate=p.candidate)
+              OR EXISTS (SELECT 1 FROM memory_review_data WHERE proposal=p.id)))
+      OR EXISTS (
+          SELECT 1 FROM memory_revisions r WHERE
+            ((t.operation='1.0/purge' AND r.entry=t.target)
+              OR (t.operation='1.0/retention' AND json_extract(NEW.payload,'$.delta.action')='purge'
+                AND EXISTS (SELECT 1 FROM memory_proposals p
+                    WHERE p.id=t.target AND p.legacy_revision=r.id)))
+            AND (NOT EXISTS (SELECT 1 FROM memory_revision_effects x JOIN memory_tombstones m
+                    ON m.target='revision:'||x.revision AND m.kind='Purged'
+                    WHERE x.revision=r.id AND x.state='Purged')
+              OR EXISTS (SELECT 1 FROM memory_content WHERE revision=r.id)))
+    ))
+BEGIN SELECT RAISE(ABORT,'incomplete purge'); END;
 
 -- Mutation guards. Never use INSERT OR REPLACE.
 CREATE TRIGGER memory_transition_fixed BEFORE UPDATE ON memory_transition

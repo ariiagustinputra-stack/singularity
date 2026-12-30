@@ -5,6 +5,9 @@ use crate::memory::service::{dto, Intent};
 use rusqlite::{types::Value as Cell, Transaction};
 use serde_json::{json, Value as J};
 use std::collections::BTreeMap;
+mod delivery;
+pub(crate) use delivery::{dispatch, envelope, public_error};
+pub use delivery::{Envelope, Pending};
 mod lifecycle;
 mod prefix;
 mod replay;
@@ -174,12 +177,15 @@ struct Authorization {
     epoch: Uuid,
     handle: String,
 }
+#[derive(PartialEq)]
 struct Guard {
+    requires_consent: bool,
     authorization: Authorization,
     effect: Option<(String, i64)>,
 }
 
 struct Access {
+    horizon: i64,
     scope: String,
     entry: Option<String>,
     target: Option<String>,
@@ -271,7 +277,21 @@ fn access(db: &Connection, b: Binding, input: &Input, now: i64) -> Result<Access
         )?)?;
     }
     let digest = input.digest(b, &s)?;
+    let horizon = p
+        .rules
+        .iter()
+        .filter(|rule| {
+            rule.binding == b
+                && rule.scope == scope
+                && (rule.entry.is_none() || rule.entry == entry)
+                && req.all.contains(&rule.permission)
+                && rule.expires_ms > now
+        })
+        .map(|rule| rule.expires_ms)
+        .min()
+        .unwrap_or(i64::MAX);
     Ok(Access {
+        horizon,
         scope: s,
         entry: e,
         target,
@@ -291,6 +311,7 @@ pub struct Command {
     guard: Guard,
     issued: i64,
     start: Instant,
+    _permit: tokio::sync::OwnedSemaphorePermit,
     #[cfg(test)]
     pub(crate) fault: Option<&'static str>,
 }
@@ -308,12 +329,16 @@ fn guard(
     owner: Option<&SecretToken>,
     now: i64,
 ) -> Result<Guard> {
+    let pre = inspect_request(db, proof, i, now)?;
+    if pre.requires_consent {
+        load(db)?.require_owner(owner.ok_or_else(deny)?)?;
+    }
+    Ok(pre)
+}
+fn inspect_request(db: &Connection, proof: &Proof, i: &Input, now: i64) -> Result<Guard> {
     check(memory_schema::version(db)? == 3)?;
     let (b, h) = identity(db, proof)?;
     let a = access(db, b, i, now)?;
-    if a.consent {
-        load(db)?.require_owner(owner.ok_or_else(deny)?)?;
-    }
     let floor: i64 = db.query_row(
         "SELECT max(created_at) FROM audit_log WHERE action GLOB 'MEMORY_*'",
         [],
@@ -331,6 +356,7 @@ fn guard(
         )
         .optional()?;
     Ok(Guard {
+        requires_consent: a.consent,
         authorization: Authorization {
             path: db.path().ok_or_else(deny)?.into(),
             digest: a.digest,
@@ -341,8 +367,52 @@ fn guard(
         effect,
     })
 }
+/// Private Core capability. No DTO exposes a confirmation to a caller.
+/// The owner channel must present and confirm the exact originating intent.
+/// A refusal, wrong session, expiry, or failure consumes this value.
+///
+/// ```compile_fail
+/// use singularity::memory::storage::service_store::Challenge;
+/// fn duplicate(c: Challenge) -> (Challenge, Challenge) { (c,c) }
+/// ```
+pub struct Challenge(Command);
+
 impl database::WriterHandle {
-    /// Core obtains confirmation out-of-band. A command is consumed even on a failed attempt.
+    /// Prepare only consent-requiring requests. The resulting capability
+    /// cannot enter a writer queue before a separate trusted confirmation.
+    pub fn challenge_memory(
+        &self,
+        proof: Proof,
+        route: Route<'_>,
+        bytes: &[u8],
+    ) -> Result<Challenge> {
+        let command = self.stage_memory(proof, route, bytes, None, true)?;
+        Ok(Challenge(command))
+    }
+
+    /// Trusted host only. Never derive this confirmation from transport
+    /// credentials. All inputs and the output shape are frozen at issuance.
+    pub fn confirm_memory(&self, challenge: Challenge, owner: SecretToken) -> Result<Command> {
+        let Challenge(mut c) = challenge;
+        let observed = now_unix_ms();
+        if c.session != self.session || live(&c, observed).is_err() {
+            return Err(self.reject_memory(observed));
+        }
+        let db = database::open_reader_connection(self.db_path())?;
+        let tx = db.unchecked_transaction()?;
+        verify_state(&tx)?;
+        let now = now_unix_ms();
+        let current = guard(&tx, &c.proof, &c.input, Some(&owner), now)
+            .map_err(|_| self.reject_memory(observed.max(now)))?;
+        if now < observed || live(&c, now).is_err() || current != c.guard {
+            return Err(self.reject_memory(observed.max(now)));
+        }
+        c.confirmation = Some(owner);
+        Ok(c)
+    }
+
+    /// Compatibility entry point for trusted Core callers only. No route
+    /// may infer confirmation from a bearer token or a client-controlled flag.
     pub fn prepare_memory(
         &self,
         proof: Proof,
@@ -350,14 +420,37 @@ impl database::WriterHandle {
         bytes: &[u8],
         confirmation: Option<SecretToken>,
     ) -> Result<Command> {
+        self.stage_memory(proof, route, bytes, confirmation, false)
+    }
+
+    fn stage_memory(
+        &self,
+        proof: Proof,
+        route: Route<'_>,
+        bytes: &[u8],
+        confirmation: Option<SecretToken>,
+        challenge_only: bool,
+    ) -> Result<Command> {
         let start = Instant::now();
+        let permit = self
+            .admission
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| DatabaseError("memory admission full".into()))?;
         let issued = now_unix_ms();
         let input = Input::parse(route, bytes).map_err(|_| self.reject_memory(issued))?;
         let db = database::open_reader_connection(self.db_path())?;
         let tx = db.unchecked_transaction()?;
         verify_state(&tx)?;
-        let guard = guard(&tx, &proof, &input, confirmation.as_ref(), issued)
-            .map_err(|_| self.reject_memory(issued))?;
+        let guard = if challenge_only {
+            inspect_request(&tx, &proof, &input, issued).and_then(|g| {
+                check(g.requires_consent)?;
+                Ok(g)
+            })
+        } else {
+            guard(&tx, &proof, &input, confirmation.as_ref(), issued)
+        }
+        .map_err(|_| self.reject_memory(issued))?;
         Ok(Command {
             session: self.session,
             proof,
@@ -366,13 +459,18 @@ impl database::WriterHandle {
             guard,
             issued,
             start,
+            _permit: permit,
             #[cfg(test)]
             fault: None,
         })
     }
 }
 fn live(c: &Command, now: i64) -> Result<()> {
-    check(now >= c.issued && now - c.issued < 30_000 && c.start.elapsed() < Duration::from_secs(30))
+    check(now >= c.issued)?;
+    if now - c.issued >= 30_000 || c.start.elapsed() >= Duration::from_secs(15) {
+        return Err(DatabaseError("memory deadline reached".into()));
+    }
+    Ok(())
 }
 pub(crate) fn record_denial(db: &mut Connection, observed: i64) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -389,7 +487,11 @@ pub(crate) fn record_denial(db: &mut Connection, observed: i64) -> Result<()> {
     tx.commit()?;
     Ok(())
 }
-pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
+fn execute(
+    db: &mut Connection,
+    c: &Command,
+    cancelled: impl Fn() -> bool,
+) -> Result<(Receipt, Uuid, i64)> {
     check(db.is_autocommit() && !db.is_busy())?;
     check(db.query_row("SELECT (SELECT foreign_keys FROM pragma_foreign_keys)=1 AND (SELECT recursive_triggers FROM pragma_recursive_triggers)=1 AND (SELECT synchronous FROM pragma_synchronous)=2 AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",[],|r|r.get(0))?)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -398,7 +500,8 @@ pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
     let actor = id(c.proof.binding.actor)?;
     tx.execute_batch("SAVEPOINT request")?;
     let result = (|| {
-        live(&c, now)?;
+        live(c, now)?;
+        check(!cancelled())?;
         let current =
             guard(&tx, &c.proof, &c.input, c.confirmation.as_ref(), now).map_err(|_| deny())?;
         check(current.authorization == c.guard.authorization)?;
@@ -501,9 +604,9 @@ pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
     crate::audit::verify_audit_chain(&tx).map_err(|_| deny())?;
     let head = verify(&tx)?;
     let end = now_unix_ms();
-    live(&c, end)?;
+    live(c, end)?;
     check(end >= now)?;
-    access(&tx, c.proof.binding, &c.input, end)?;
+    let epoch = access(&tx, c.proof.binding, &c.input, end)?.epoch;
     // A fresh proposal, a visible decision and a retry all cross the same
     // deadline boundary. No permission or receipt lookup extends it.
     if matches!(c.input.op.as_str(), "propose" | "review") {
@@ -520,6 +623,7 @@ pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
             |r| r.get(0),
         )?)?;
     }
+    check(!cancelled())?;
     if retry {
         // The verified MEMORY_COMMIT anchor is unchanged. A pending old/old
         // pair cannot prove a transition and must never be written.
@@ -531,7 +635,7 @@ pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
     } else {
         commit_memory(tx, &head)?;
     }
-    Ok(receipt)
+    Ok((receipt, epoch, end))
 }
 #[cfg(test)]
 impl Command {

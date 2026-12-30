@@ -93,11 +93,36 @@ pub(super) fn proposal(db: &Connection, q: &str) -> Result<(Revision, i64, bool)
     };
     Ok((rev, version, legacy))
 }
+// The v2 configuration slot is the version of a source, not the later
+// schema transition. Withdrawing and re-registering the same ID invalidates
+// older candidates. Changes via future v3 source operations must participate.
+fn source_version(db: &Connection, project: ProjectId, src: SourceId) -> Result<i64> {
+    check(load(db)?.sources.contains(&(project, src)))?;
+    Ok(db.query_row(
+        "SELECT max(sequence) FROM audit_log WHERE action='MEMORY_COMMIT'
+         AND json_extract(payload,'$.event')='configure'
+         AND json_extract(payload,'$.subject')=?",
+        [encode(("source", project, src, true))?],
+        |row| row.get(0),
+    )?)
+}
+fn check_origin(db: &Connection, rev: Revision) -> Result<()> {
+    if let Source::ProjectReference(project, src) = rev.origin.source {
+        let seq = source_version(db, project, src)?;
+        check(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_candidates WHERE id=? AND source_seq=?)",
+            params![id(rev.id)?, seq],
+            |row| row.get(0),
+        )?)?;
+    }
+    Ok(())
+}
 pub(super) fn retry_allowed(db: &Connection, d: &J, now: i64) -> Result<()> {
     let target = text(&d["target"])?;
     match text(&d["action"])? {
         "propose" | "comment" | "approve" | "reject" => {
             let (r, v, _) = proposal(db, target)?;
+            check_origin(db, r)?;
             check(
                 !purged(db, &format!("proposal:{target}"))? && num(&d["proposal_version"])? == v,
             )?;
@@ -243,19 +268,8 @@ impl Step<'_> {
             "agent_proposal" if b.actor != p.owner => ("AgentProposal", None, None),
             "project_reference" => {
                 let src = text(&v["source"]["source_id"])?;
-                check(
-                    p.sources
-                        .contains(&(b.project, SourceId::parse(src).map_err(|_| deny())?)),
-                )?;
-                (
-                    "ProjectReference",
-                    Some(src),
-                    Some(db.query_row(
-                        "SELECT transition_seq FROM memory_transition",
-                        [],
-                        |r| r.get::<_, i64>(0),
-                    )?),
-                )
+                let seq = source_version(db, b.project, SourceId::parse(src).map_err(|_| deny())?)?;
+                ("ProjectReference", Some(src), Some(seq))
             }
             _ => return Err(deny()),
         };
@@ -320,9 +334,7 @@ impl Step<'_> {
         let verb = match action {
             "comment" | "approve" | "reject" => {
                 check(json!(base) == v["base_revision_id"])?;
-                if let Source::ProjectReference(project, src) = rev.origin.source {
-                    check(load(db)?.sources.contains(&(project, src)))?;
-                }
+                check_origin(db, rev)?;
                 let basis = if legacy {
                     Basis::Legacy(rev.id)
                 } else {

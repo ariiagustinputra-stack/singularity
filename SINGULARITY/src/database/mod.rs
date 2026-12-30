@@ -753,7 +753,7 @@ pub fn compute_token_hash(raw: &str) -> [u8; 32] {
 
 /// Commands executed sequentially by the dedicated Single Writer Actor thread.
 pub enum WriteCommand {
-    MemoryDenied,
+    MemoryDenied(i64),
     Service {
         op: Box<crate::memory::storage::service_store::Command>,
         reply:
@@ -801,8 +801,8 @@ pub struct WriterHandle {
 impl WriterHandle {
     // Early rejection can never produce success, even if admission is full.
     // Enqueue only the constant denial event. No caller metadata crosses here.
-    pub(crate) fn reject_memory(&self) -> DatabaseError {
-        let _ = self.tx.try_send(WriteCommand::MemoryDenied);
+    pub(crate) fn reject_memory(&self, observed: i64) -> DatabaseError {
+        let _ = self.tx.try_send(WriteCommand::MemoryDenied(observed));
         DatabaseError("memory operation unavailable".into())
     }
     pub async fn service(
@@ -834,8 +834,10 @@ impl WriterHandle {
             .spawn(move || {
                 while let Some(cmd) = rx.blocking_recv() {
                     match cmd {
-                        WriteCommand::MemoryDenied => {
-                            let _ = crate::memory::storage::service_store::record_denial(&mut conn);
+                        WriteCommand::MemoryDenied(observed) => {
+                            let _ = crate::memory::storage::service_store::record_denial(
+                                &mut conn, observed,
+                            );
                         }
                         WriteCommand::Service { op, reply } => {
                             if !reply.is_closed() {

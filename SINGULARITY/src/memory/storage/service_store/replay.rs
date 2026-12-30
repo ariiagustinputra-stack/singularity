@@ -176,7 +176,7 @@ pub(crate) fn transition(db: &Connection, actor: &str, now: i64) -> Result<()> {
     seal_v3(db, actor, "transition", &delta, now)
 }
 fn project(db: &Connection, d: &J) -> Result<()> {
-    prefix::validate(db)?;
+    let origins = prefix::validate(db)?;
     let seq = next(db)?;
     let seed = text(&d["seed"])?;
     uuid(seed)?;
@@ -233,8 +233,14 @@ fn project(db: &Connection, d: &J) -> Result<()> {
             let (kind, source, version) = match r.origin.source {
                 Source::AgentProposal => ("AgentProposal", None, None),
                 Source::ProjectReference(project, src) => {
-                    check(p.sources.contains(&(project, src)))?;
-                    ("ProjectReference", Some(id(src)?), Some(seq))
+                    // prefix::validate proved authorization at append. Current
+                    // withdrawal blocks publication, not projection or revocation.
+                    check(project == b.project)?;
+                    (
+                        "ProjectReference",
+                        Some(id(src)?),
+                        Some(*origins.get(&revision).ok_or_else(deny)?),
+                    )
                 }
                 _ => return Err(deny()),
             };
@@ -573,7 +579,9 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
     // After the last destructive slot, require exact snapshot equality again.
     let last_removal:i64=src.query_row("SELECT coalesce(max(sequence),0) FROM audit_log WHERE action='MEMORY_COMMIT' AND sequence>=? AND (json_extract(payload,'$.event')='invalidate_actor' OR json_extract(payload,'$.delta.action')='purge')",[cut],|r|r.get(0))?;
     let mut operations = std::collections::HashSet::new();
-    let mut last_utc = 0;
+    let mut last_utc: i64 = src.query_row(
+        "SELECT coalesce(max(created_at),0) FROM audit_log WHERE sequence<? AND action GLOB 'MEMORY_*'",
+        [cut], |r|r.get(0))?;
     while let Some(r) = rows.next()? {
         let seq: i64 = r.get(0)?;
         let action: String = r.get(2)?;
@@ -641,6 +649,8 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
         } else if action.starts_with("MEMORY_") && action != "MEMORY_COMMIT" {
             let data: J = decode(r.get(3)?)?;
             check(action == "MEMORY_DENIED" && data == json!({"decision":"deny"}))?;
+            // Denial remains possible during rollback, but never lowers the floor.
+            last_utc = last_utc.max(now);
         }
         copy(src, &db, "audit_log", &format!("WHERE sequence={seq}"))?;
     }

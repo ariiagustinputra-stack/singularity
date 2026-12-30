@@ -314,7 +314,11 @@ fn guard(
     if a.consent {
         load(db)?.require_owner(owner.ok_or_else(deny)?)?;
     }
-    let floor:i64=db.query_row("SELECT created_at FROM audit_log WHERE action IN ('MEMORY_COMMIT','MEMORY_RETRY') ORDER BY sequence DESC LIMIT 1",[],|r|r.get(0))?;
+    let floor: i64 = db.query_row(
+        "SELECT max(created_at) FROM audit_log WHERE action GLOB 'MEMORY_*'",
+        [],
+        |r| r.get(0),
+    )?;
     check(now >= floor)?;
     let selector = i.body["revision_id"]
         .as_str()
@@ -348,12 +352,12 @@ impl database::WriterHandle {
     ) -> Result<Command> {
         let start = Instant::now();
         let issued = now_unix_ms();
-        let input = Input::parse(route, bytes).map_err(|_| self.reject_memory())?;
+        let input = Input::parse(route, bytes).map_err(|_| self.reject_memory(issued))?;
         let db = database::open_reader_connection(self.db_path())?;
         let tx = db.unchecked_transaction()?;
         verify_state(&tx)?;
         let guard = guard(&tx, &proof, &input, confirmation.as_ref(), issued)
-            .map_err(|_| self.reject_memory())?;
+            .map_err(|_| self.reject_memory(issued))?;
         Ok(Command {
             session: self.session,
             proof,
@@ -370,7 +374,7 @@ impl database::WriterHandle {
 fn live(c: &Command, now: i64) -> Result<()> {
     check(now >= c.issued && now - c.issued < 30_000 && c.start.elapsed() < Duration::from_secs(30))
 }
-pub(crate) fn record_denial(db: &mut Connection) -> Result<()> {
+pub(crate) fn record_denial(db: &mut Connection, observed: i64) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     check(memory_schema::version(&tx)? == 3)?;
     verify_state(&tx)?;
@@ -379,7 +383,7 @@ pub(crate) fn record_denial(db: &mut Connection) -> Result<()> {
         None,
         "MEMORY_DENIED",
         &json!({"decision":"deny"}),
-        now_unix_ms(),
+        observed.max(now_unix_ms()),
     )
     .map_err(|_| deny())?;
     tx.commit()?;
@@ -404,6 +408,7 @@ pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
         let key = text(&c.input.body["retry_key"])?;
         let prior:Option<(String,String,String)>=tx.query_row("SELECT r.id,lower(hex(r.digest)),l.payload FROM memory_service_receipts r JOIN audit_log l ON r.audit_seq=l.sequence WHERE r.actor=? AND r.scope=? AND r.operation=? AND r.retry_key=?",params![actor,a.scope,op,key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
         let operation_id = crate::config::new_uuid_v4();
+        let retry = prior.is_some();
         let d = if let Some((receipt, digest, payload)) = prior {
             if digest != a.digest {
                 return Err(DatabaseError("CONFLICT".into()));
@@ -473,9 +478,9 @@ pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
                 None
             },
         };
-        Ok(receipt)
+        Ok((receipt, retry))
     })();
-    let receipt = match result {
+    let (receipt, retry) = match result {
         Ok(r) => r,
         Err(err) => {
             tx.execute_batch("ROLLBACK TO request; RELEASE request")?;
@@ -484,7 +489,7 @@ pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
                 None,
                 "MEMORY_DENIED",
                 &json!({"decision":"deny"}),
-                now,
+                c.issued.max(now).max(now_unix_ms()),
             )
             .map_err(|_| deny())?;
             tx.commit()?;
@@ -515,7 +520,17 @@ pub(crate) fn execute(db: &mut Connection, c: Command) -> Result<Receipt> {
             |r| r.get(0),
         )?)?;
     }
-    commit_memory(tx, &head)?;
+    if retry {
+        // The verified MEMORY_COMMIT anchor is unchanged. A pending old/old
+        // pair cannot prove a transition and must never be written.
+        #[cfg(test)]
+        database::crash_at("before");
+        tx.commit()?;
+        #[cfg(test)]
+        database::crash_at("after");
+    } else {
+        commit_memory(tx, &head)?;
+    }
     Ok(receipt)
 }
 #[cfg(test)]

@@ -9,7 +9,7 @@ fn rule_scope(db: &Connection, s: &str) -> Result<Scope> {
         })?,
     )
 }
-pub(super) fn validate(db: &Connection) -> Result<()> {
+pub(super) fn validate(db: &Connection) -> Result<HashMap<RevisionId, i64>> {
     let policy = load(db)?;
     check(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM agents WHERE id=? AND role='OWNER')",
@@ -18,10 +18,11 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
     )?)?;
     let mut clients = HashSet::new();
     let mut rules = Vec::<Rule>::new();
-    let mut sources = HashSet::new();
+    let mut sources = HashMap::new();
+    let mut origins = HashMap::new();
     let mut generation = 0i64;
     let mut stmt = db.prepare(
-        "SELECT actor_id,payload FROM audit_log WHERE action='MEMORY_COMMIT' ORDER BY sequence",
+        "SELECT actor_id,payload,sequence FROM audit_log WHERE action='MEMORY_COMMIT' ORDER BY sequence",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
@@ -56,7 +57,7 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
                         let (_, project, source, allow): (String, ProjectId, SourceId, bool) =
                             decode(subject.to_owned())?;
                         if allow {
-                            sources.insert((project, source));
+                            sources.insert((project, source), row.get::<_, i64>(2)?);
                         } else {
                             sources.remove(&(project, source));
                         }
@@ -134,7 +135,8 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
                         check(permit(Permission::Read) && permit(Permission::Update))?;
                     }
                     if let Source::ProjectReference(project, src) = rev.origin.source {
-                        check(sources.contains(&(project, src)))?;
+                        let registered = sources.get(&(project, src)).ok_or_else(deny)?;
+                        check(project == b.project && origins.insert(v, *registered).is_none())?;
                     }
                 }
             }
@@ -144,8 +146,10 @@ pub(super) fn validate(db: &Connection) -> Result<()> {
     check(
         rules.len() == policy.rules.len()
             && rules.iter().all(|r| policy.rules.contains(r))
-            && sources == policy.sources
+            && sources.len() == policy.sources.len()
+            && sources.keys().all(|k| policy.sources.contains(k))
             && clients.len() == policy.clients.len()
             && clients.iter().all(|c| policy.clients.contains_key(c)),
-    )
+    )?;
+    Ok(origins)
 }

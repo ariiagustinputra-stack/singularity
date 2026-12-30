@@ -251,6 +251,7 @@ async fn v3_crash_upgrade_revoke_and_purge() {
             let entry = request["entry"].as_str().unwrap();
             let head = request["head"].as_str().unwrap();
             let (route, data) = match mode.as_str() {
+                "retry" => (Route::Archive(entry), request["archive"].clone()),
                 "purge" => (Route::Purge(entry), retire(head)),
                 "revoke" => (
                     Route::Revoke,
@@ -270,8 +271,9 @@ async fn v3_crash_upgrade_revoke_and_purge() {
         }
         panic!("crash hook missed");
     }
-    for mode in ["upgrade", "revoke", "purge"] {
+    for mode in ["upgrade", "revoke", "purge", "retry"] {
         for point in ["before", "after"] {
+            let mut archive = Value::Null;
             let (f, t, db) = prepare();
             drop(db);
             let (f, client, entry, head) = if mode == "upgrade" {
@@ -279,10 +281,9 @@ async fn v3_crash_upgrade_revoke_and_purge() {
             } else {
                 let s = Service::upgrade(f, t);
                 let (entry, head) = s.publish().await;
-                if mode == "purge" {
-                    s.send(Route::Archive(&entry), &retire(&head))
-                        .await
-                        .unwrap();
+                if matches!(mode, "purge" | "retry") {
+                    archive = retire(&head);
+                    s.send(Route::Archive(&entry), &archive).await.unwrap();
                 }
                 drop(s.w);
                 (s.f, s.token, entry, head)
@@ -294,11 +295,11 @@ async fn v3_crash_upgrade_revoke_and_purge() {
                 .env("SINGULARITY_V3_CRASH",mode)
                 .stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
             writeln!(child.stdin.take().unwrap(),"{}",json!({"root":f.dir.path(),"actor":f.owner.expose_for_one_time_display(),
-                "client":client.expose_for_one_time_display(),"binding":f.root,"entry":entry,"head":head})).unwrap();
+                "client":client.expose_for_one_time_display(),"binding":f.root,"entry":entry,"head":head,"archive":archive})).unwrap();
             assert_eq!(child.wait().unwrap().code(), Some(73), "{mode}/{point}");
             let applied = point == "after";
             for _ in 0..2 {
-                let db = if applied {
+                let db = if applied || mode == "retry" {
                     f.open()
                 } else {
                     assert!(open_and_verify_database(&f.c.database_path()).is_err());
@@ -306,7 +307,16 @@ async fn v3_crash_upgrade_revoke_and_purge() {
                 };
                 inspect(&db).unwrap();
                 assert_eq!(count(&db, "audit_log"), n + i64::from(applied));
-                if mode == "upgrade" {
+                if mode == "retry" {
+                    assert_eq!(count(&db, "memory_entries WHERE status='Archived'"), 1);
+                    assert_eq!(count(&db, "memory_service_receipts"), 3);
+                    assert_eq!(
+                        count(&db, "audit_log WHERE action='MEMORY_RETRY'"),
+                        i64::from(applied)
+                    );
+                    assert_eq!(count(&db, "memory_candidate_data"), 1);
+                    assert_eq!(count(&db, "memory_tombstones"), 0);
+                } else if mode == "upgrade" {
                     assert_eq!(version(&db).unwrap(), if applied { 3 } else { 2 });
                 } else {
                     let status: String = db
@@ -397,4 +407,137 @@ async fn audit_http_keeps_memory_commitments_internal() {
         assert!(e["actor_id"].is_null());
     }
     assert_eq!(before, s.state());
+}
+
+#[tokio::test]
+async fn withdrawn_source_survives_projection_but_cannot_publish() {
+    for reactivate in [false, true] {
+        source_case(reactivate).await;
+    }
+}
+async fn source_case(reactivate: bool) {
+    let (f, owner, mut db) = prepare();
+    let client = f.enroll(&mut db, f.b);
+    f.grant(&mut db, f.b, &[Permission::Write, Permission::Read]);
+    let source = SourceId::generate();
+    f.admin(&mut db, Control::Source(f.b.project, source, true))
+        .unwrap();
+    let op = Operation::Append(
+        f.proof(f.b, &client),
+        Record {
+            source: Source::ProjectReference(f.b.project, source),
+            ..f.record(Uuid::new_v4(), "synthetic withdrawn reference")
+        },
+        None,
+    );
+    let Outcome::Receipt(entry, revision) = execute(&mut db, op).unwrap() else {
+        panic!()
+    };
+    f.admin(&mut db, Control::Source(f.b.project, source, false))
+        .unwrap();
+    if reactivate {
+        f.admin(&mut db, Control::Source(f.b.project, source, true))
+            .unwrap();
+    }
+    drop(db);
+    verify_state(&f.open()).unwrap();
+    let s = Service::upgrade(f, owner);
+    let candidate: Candidate = s
+        .db()
+        .query_row(
+            "SELECT id,candidate,entry FROM memory_proposals WHERE legacy_revision=?",
+            [revision.uuid().to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(candidate.1, revision.uuid().to_string());
+    assert_eq!(candidate.2, entry.uuid().to_string());
+    assert!(s
+        .send(
+            Route::Review(&candidate.0),
+            &review(&candidate, "approve", None)
+        )
+        .await
+        .is_err());
+    assert_eq!(count(&s.db(), "memory_entries WHERE status='Proposed'"), 1);
+    assert_eq!(count(&s.db(), "memory_service_receipts"), 0);
+    s.send(
+        Route::Revoke,
+        &json!({"target":"proposal","proposal_id":candidate.0,
+       "candidate_revision_id":candidate.1,"proposal_version":1,"retry_key":key()}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(count(&s.db(), "memory_entries WHERE status='Revoked'"), 1);
+    assert_eq!(count(&s.db(), "memory_sources"), i64::from(reactivate));
+    if reactivate {
+        let mut fresh = s.input();
+        fresh["source"] = json!({"type":"project_reference","source_id":source.uuid().to_string()});
+        let c = s
+            .send(Route::Propose, &fresh)
+            .await
+            .unwrap()
+            .candidate
+            .unwrap();
+        s.approve(&c, None).await;
+    }
+    s.state();
+}
+
+#[tokio::test]
+async fn denial_floor_survives_restart_and_blocks_earlier_retry() {
+    let s = Service::new();
+    let v = s.input();
+    let receipt = s.send(Route::Propose, &v).await.unwrap();
+    let pending = s.command(Route::Propose, &v);
+    let mut db = s.f.open();
+    let now = now_unix_ms();
+    let tx = db.transaction().unwrap();
+    // A synthetic UTC observation. Do not manipulate the host clock.
+    for time in [now + 600_000, now] {
+        append_audit_in_tx(
+            &tx,
+            None,
+            "MEMORY_DENIED",
+            &json!({"decision":"deny"}),
+            time,
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    verify_state(&s.f.open()).unwrap();
+    assert!(
+        s.w.service(pending).await.is_err(),
+        "writer ignored denial floor"
+    );
+    assert_eq!(count(&db, "memory_service_receipts"), 1);
+    assert_eq!(count(&db, "audit_log WHERE action='MEMORY_RETRY'"), 0);
+    let tx = db.transaction().unwrap();
+    let actor = s.f.root.actor.uuid().to_string();
+    append_audit_in_tx(
+        &tx,
+        Some(&actor),
+        "MEMORY_RETRY",
+        &json!({"operation_id":key(),"prior_receipt_id":receipt.receipt_id}),
+        now + 1,
+    )
+    .unwrap();
+    verify_audit_chain(&tx).unwrap();
+    assert_eq!(
+        store::verify(&tx).unwrap_err().0,
+        "memory semantic replay mismatch"
+    );
+    tx.rollback().unwrap();
+    s.state();
+    // Enqueue the early denial only after the injection transaction. Never
+    // race its asynchronous audit append with a second test writer.
+    assert!(s
+        .w
+        .prepare_memory(
+            s.f.proof(s.f.root, &s.token),
+            Route::Propose,
+            v.to_string().as_bytes(),
+            None
+        )
+        .is_err());
 }

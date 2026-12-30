@@ -288,7 +288,9 @@ fn prefix(src: &Connection, db: &Connection, cut: i64, actor: &str, d: &J) -> Re
     )?;
     copy(src, db, "memory_projects", "")?;
     copy(src, db, "memory_spaces", "")?;
-    copy(src, db, "memory_sources", "")?;
+    // Source membership can change in v3. Rebuild the registry as it
+    // stood at the cut, prior to validation of the v2 audit prefix.
+    evidence::restore_registry(db)?;
     for s in array(&d["spaces"])? {
         check(array(s)?.len() == 3)?;
         check(
@@ -423,6 +425,8 @@ fn replay_input(src: &Connection, event: &str, d: &J) -> Result<(Input, bool)> {
             }
             Route::Review(path)
         }
+        "1.0/source" => Route::Source,
+        "1.0/evidence" => Route::Evidence,
         "1.0/archive" => Route::Archive(path),
         "1.0/purge" => Route::Purge(path),
         "1.0/retention" => Route::Retention,
@@ -506,6 +510,9 @@ fn obligations(db: &Connection, seq: i64, d: &J) -> Result<()> {
             text(&d["target"])?.into()
         };
         semantic(db.query_row("SELECT count(*)=1 FROM memory_tombstones WHERE target=? AND kind='Revoked' AND generation=(SELECT generation FROM memory_catalog)",[key],|r|r.get(0))?)?;
+    }
+    if matches!(action, "register" | "change" | "withdraw" | "evidence") {
+        evidence::obligations(db, d, seq)?;
     }
     if action == "archive" {
         let revision = text(&d["revision_id"])?;

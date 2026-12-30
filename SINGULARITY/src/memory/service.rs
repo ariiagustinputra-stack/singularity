@@ -1,5 +1,6 @@
 //! P1 contracts only. No route, storage, credential or authority is exposed here.
 //! Required checks are not grants. Only Core may evaluate authenticated policy.
+pub(crate) mod clock;
 pub mod dto;
 use super::{Permission, Revision, RevisionId, State};
 

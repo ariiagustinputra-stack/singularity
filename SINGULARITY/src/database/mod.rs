@@ -800,6 +800,7 @@ pub enum WriteCommand {
 pub struct WriterHandle {
     tx: mpsc::Sender<WriteCommand>,
     pub(crate) session: uuid::Uuid,
+    pub(crate) clock: std::sync::Arc<crate::memory::service::clock::InstanceClock>,
     pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
     db_path: PathBuf,
 }
@@ -948,6 +949,7 @@ impl WriterHandle {
                 tx,
                 db_path,
                 session: uuid::Uuid::new_v4(),
+                clock: std::sync::Arc::new(crate::memory::service::clock::InstanceClock::new()),
                 admission: std::sync::Arc::new(tokio::sync::Semaphore::new(32)),
             },
             join,

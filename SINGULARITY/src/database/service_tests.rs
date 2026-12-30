@@ -704,3 +704,29 @@ async fn rotation_after_commit_discards_the_entire_envelope() {
     assert_eq!(count(&s.db(), "memory_proposals"), 1);
     s.state();
 }
+
+#[tokio::test]
+async fn projection_preserves_absent_and_repeated_v2_source_withdrawals() {
+    let (f, token, mut db) = prepare();
+    let source = SourceId::generate();
+    let project = f.root.project;
+    for allow in [false, true, false, false] {
+        f.admin(&mut db, Control::Source(project, source, allow))
+            .unwrap();
+    }
+    assert_eq!(count(&db, "memory_sources"), 0);
+    assert_eq!(count(&db, "memory_tombstones WHERE kind='source'"), 3);
+    let prefix = count(&db, "audit_log");
+    drop(db);
+    let s = Service::upgrade(f, token);
+    assert_eq!(count(&s.f.open(), "audit_log"), prefix + 1);
+    assert_eq!(count(&s.db(), "memory_sources"), 0);
+    let input = json!({"source_id":source,"action":"withdraw","retry_key":key()});
+    assert_eq!(
+        s.send(Route::Source, &input).await.unwrap_err().0,
+        "CONFLICT"
+    );
+    assert_eq!(count(&s.db(), "memory_tombstones WHERE kind='source'"), 3);
+    assert_eq!(count(&s.db(), "memory_service_receipts"), 0);
+    s.state();
+}

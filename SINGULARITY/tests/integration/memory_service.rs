@@ -1253,3 +1253,275 @@ mod c04 {
         assert_eq!(before, s.state());
     }
 }
+
+mod c05 {
+    use super::*;
+    use singularity::memory::{service::Error, storage::service_store::Lookup};
+
+    fn fixture() -> (Service, SecretToken) {
+        let (f, t, mut db) = prepare();
+        let agent = f.enroll(&mut db, f.b);
+        f.grant(&mut db, f.b, &[Permission::Search]);
+        f.grant(&mut db, f.root, &[Permission::Search]);
+        drop(db);
+        (Service::upgrade(f, t), agent)
+    }
+    async fn read(
+        s: &Service,
+        who: Option<&SecretToken>,
+        op: Lookup,
+        v: Value,
+    ) -> std::result::Result<Value, Error> {
+        let proof = match who {
+            Some(c) => s.f.proof(s.f.b, c),
+            None => s.f.proof(s.f.root, &s.token),
+        };
+        let env =
+            s.w.query_memory(proof, op, v.to_string().as_bytes())?
+                .receive()
+                .await?;
+        assert_eq!(env.status, 200);
+        let response: Value = serde_json::from_slice(&env.json).unwrap();
+        assert_eq!(response["version"], "1.0");
+        assert!(response["operation_id"].is_string());
+        Ok(response["data"].clone())
+    }
+    async fn publish_named(s: &Service, title: &str, body: &str) -> (String, String) {
+        let mut v = s.input();
+        v["title"] = json!(title);
+        v["body"] = json!(body);
+        let c = s.send(Route::Propose, &v).await.unwrap().candidate.unwrap();
+        let revision = s.approve(&c, None).await;
+        (c.2, revision)
+    }
+    fn request(s: &Service, query: &str) -> Value {
+        json!({"space_id":s.space,"query":query,"limit":1})
+    }
+    async fn continuation(s: &Service) -> Value {
+        let mut req = request(s, "synthetic");
+        let first = read(s, None, Lookup::Search, req.clone()).await.unwrap();
+        assert_eq!(first["next_cursor"].as_str().unwrap().len(), 64);
+        req["cursor"] = first["next_cursor"].clone();
+        req
+    }
+    #[tokio::test]
+    async fn stable_keyset() {
+        let (s, agent) = fixture();
+        let text = format!("{}🦀tail", "a ".repeat(255) + "a");
+        let exact = publish_named(&s, "MiXeD  %_", &text).await;
+        let partial = publish_named(&s, "mixed %_ extra", "body-canary").await;
+        let only = publish_named(&s, "other", "mixed").await;
+        let mut req = request(&s, "  MIXED  %_ ");
+        let mut got = Vec::new();
+        for expected in [&exact, &partial, &only] {
+            let page = read(&s, None, Lookup::Search, req.clone()).await.unwrap();
+            assert_eq!(page["items"].as_array().unwrap().len(), 1);
+            let item = &page["items"][0];
+            assert_eq!(item["entry_id"], expected.0);
+            assert_eq!(item["revision_id"], expected.1);
+            assert_eq!(item["title"]["type"], "untrusted_data");
+            assert_eq!(item["excerpt"]["type"], "untrusted_data");
+            if got.is_empty() {
+                assert_eq!(item["excerpt"]["text"], "a ".repeat(255) + "a");
+            }
+            got.push(item["entry_id"].clone());
+            assert!(page.get("total").is_none());
+            req["cursor"] = page["next_cursor"].clone();
+        }
+        assert!(req["cursor"].is_null());
+        let no_body = read(&s, Some(&agent), Lookup::Search, request(&s, "body-canary"))
+            .await
+            .unwrap();
+        assert_eq!(no_body, json!({"items":[],"next_cursor":null}));
+        let by_title = read(&s, Some(&agent), Lookup::Search, request(&s, "mixed"))
+            .await
+            .unwrap();
+        assert!(by_title["items"][0]["entry_id"].is_string());
+        assert!(by_title["items"][0].get("excerpt").is_none());
+        let get = json!({"entry_id":partial.0});
+        assert_eq!(
+            read(&s, Some(&agent), Lookup::Get, get.clone())
+                .await
+                .unwrap_err(),
+            Error::NotFound
+        );
+        assert_eq!(
+            read(&s, None, Lookup::Get, get).await.unwrap()["body"]["text"],
+            "body-canary"
+        );
+        let c = s.propose(Some((&partial.0, &partial.1))).await;
+        let view = read(&s, None, Lookup::Proposal, json!({"proposal_id":c.0}))
+            .await
+            .unwrap();
+        assert_eq!(view["body"]["type"], "untrusted_data");
+        let inbox = read(&s, None, Lookup::Inbox, json!({"space_id":s.space}))
+            .await
+            .unwrap();
+        assert_eq!(inbox["items"][0]["proposal_id"], c.0);
+        s.approve(&c, Some(&partial.1)).await;
+        let history = read(
+            &s,
+            None,
+            Lookup::History,
+            json!({"entry_id":partial.0,"revision_id":partial.1}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(history["state"], "superseded");
+        assert_eq!(history["body"]["text"], "body-canary");
+        assert_eq!(
+            count(
+                &s.db(),
+                "audit_log WHERE action='MEMORY_READ' AND payload LIKE '%body-canary%'"
+            ),
+            0
+        );
+        s.state();
+    }
+
+    #[tokio::test]
+    async fn epoch_change() {
+        let (s, agent) = fixture();
+        let (e, h) = s.publish().await;
+        s.publish().await;
+        let req = continuation(&s).await;
+        let mut swapped = req.clone();
+        swapped["query"] = json!("other");
+        assert_eq!(
+            read(&s, None, Lookup::Search, swapped).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        assert_eq!(
+            read(&s, Some(&agent), Lookup::Search, req.clone())
+                .await
+                .unwrap_err(),
+            Error::InvalidCursor
+        );
+        assert!(read(&s, None, Lookup::Search, req.clone()).await.is_ok());
+        assert_eq!(
+            read(&s, None, Lookup::Search, req).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        let next = continuation(&s).await;
+        // A new writer has no cursor cache, even with the same SQLite file.
+        let (other, thread) = WriterHandle::spawn(s.f.open(), s.f.c.database_path(), 8).unwrap();
+        let response = other
+            .query_memory(
+                s.f.proof(s.f.root, &s.token),
+                Lookup::Search,
+                next.to_string().as_bytes(),
+            )
+            .unwrap()
+            .receive()
+            .await;
+        assert_eq!(response.unwrap_err(), Error::InvalidCursor);
+        drop(other);
+        thread.join().unwrap();
+        s.send(Route::Archive(&e), &retire(&h)).await.unwrap();
+        assert_eq!(
+            read(&s, None, Lookup::Search, next).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        let page = read(&s, None, Lookup::Search, request(&s, "synthetic"))
+            .await
+            .unwrap();
+        assert!(page["next_cursor"].is_null());
+        assert_ne!(page["items"][0]["entry_id"], e);
+        let blocked = s.f.open();
+        blocked.execute_batch("CREATE TEMP TRIGGER reject_read BEFORE INSERT ON audit_log WHEN NEW.action='MEMORY_READ' BEGIN SELECT RAISE(ABORT,'synthetic read rejection'); END").unwrap();
+        let (other, thread) = WriterHandle::spawn(blocked, s.f.c.database_path(), 8).unwrap();
+        let response = other
+            .query_memory(
+                s.f.proof(s.f.root, &s.token),
+                Lookup::Search,
+                request(&s, "synthetic").to_string().as_bytes(),
+            )
+            .unwrap()
+            .receive()
+            .await;
+        assert_eq!(response.unwrap_err(), Error::AuditUnavailable);
+        drop(other);
+        thread.join().unwrap();
+        s.state();
+    }
+
+    #[tokio::test]
+    async fn acl_horizon() {
+        let (f, t, mut db) = prepare();
+        f.grant(&mut db, f.root, &[Permission::Search]);
+        let mut entries = Vec::new();
+        for _ in 0..3 {
+            let (entry, _) = f
+                .write(&mut db, &t, f.record(Uuid::new_v4(), "time-marker"))
+                .unwrap();
+            entries.push(entry);
+        }
+        let until = now_unix_ms() + 8000;
+        let mut rule = f.rule(f.root, Permission::Read);
+        rule.entry = Some(entries[0]);
+        rule.expires_ms = until;
+        rule.effect = Effect::Deny;
+        f.admin(&mut db, Control::Grant(rule)).unwrap();
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut req = request(&s, "time-marker");
+        let first = read(&s, None, Lookup::Search, req.clone()).await.unwrap();
+        assert_ne!(first["items"][0]["entry_id"], entries[0].uuid().to_string());
+        assert!(first["next_cursor"].is_string());
+        req["cursor"] = first["next_cursor"].clone();
+        let before = s.state();
+        let remaining = until - now_unix_ms();
+        assert!(remaining > 0, "fixture exceeded its validity window");
+        tokio::time::sleep(std::time::Duration::from_millis(remaining as u64 + 10)).await;
+        assert_eq!(
+            read(&s, None, Lookup::Search, req).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        assert_eq!(s.state().0, before.0);
+        let page = read(
+            &s,
+            None,
+            Lookup::Search,
+            json!({"space_id":s.space,"query":"time-marker"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn clock_anomaly() {
+        let (s, _) = fixture();
+        s.publish().await;
+        s.publish().await;
+        let req = continuation(&s).await;
+        let mut db = s.f.open();
+        let tx = db.transaction().unwrap();
+        singularity::audit::append_audit_in_tx(
+            &tx,
+            None,
+            "MEMORY_DENIED",
+            &json!({"decision":"deny"}),
+            now_unix_ms() + 600000,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let before = count(&s.db(), "audit_log WHERE action='MEMORY_READ'");
+        assert_eq!(
+            read(&s, None, Lookup::Search, req).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        assert_eq!(
+            read(&s, None, Lookup::Search, request(&s, "synthetic"))
+                .await
+                .unwrap_err(),
+            Error::NotReady
+        );
+        assert_eq!(
+            count(&s.db(), "audit_log WHERE action='MEMORY_READ'"),
+            before
+        );
+        s.state();
+    }
+}

@@ -27,10 +27,14 @@ pub(crate) fn public_error(error: DatabaseError) -> Error {
     }
 }
 
-fn ident(s: String) -> Result<dto::Id> {
+pub(super) fn ident(s: String) -> Result<dto::Id> {
     dto::Id::try_from(s).map_err(|_| deny())
 }
-fn success<T: serde::Serialize>(operation_id: dto::Id, data: T, status: u16) -> Result<Envelope> {
+pub(super) fn success<T: serde::Serialize>(
+    operation_id: dto::Id,
+    data: T,
+    status: u16,
+) -> Result<Envelope> {
     let json = serde_json::to_vec(&dto::Success::new(operation_id, data)).map_err(|_| deny())?;
     check(json.len() <= 4 * 1024 * 1024)?;
     Ok(Envelope { status, json })

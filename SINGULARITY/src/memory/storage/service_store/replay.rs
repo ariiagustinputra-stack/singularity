@@ -593,7 +593,10 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
         let seq: i64 = r.get(0)?;
         let action: String = r.get(2)?;
         let now: i64 = r.get(5)?;
-        if matches!(action.as_str(), "MEMORY_COMMIT" | "MEMORY_RETRY") {
+        if matches!(
+            action.as_str(),
+            "MEMORY_COMMIT" | "MEMORY_RETRY" | "MEMORY_READ"
+        ) {
             semantic(now >= last_utc)?;
             last_utc = now;
         }
@@ -646,7 +649,22 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
             latest = Some(text(&v["snapshot"])?.to_owned());
             head = Some(hex::encode(r.get::<_, Vec<u8>>(4)?));
         }
-        if action == "MEMORY_RETRY" {
+        if action == "MEMORY_READ" {
+            let v: J = decode(r.get(3)?)?;
+            let actor: String = r.get(1)?;
+            let op = text(&v["operation_id"])?;
+            uuid(op)?;
+            semantic(operations.insert(op.to_owned()))?;
+            semantic(
+                v.as_object().is_some_and(|m| m.len() == 3)
+                    && matches!(
+                        text(&v["operation"])?,
+                        "search" | "get" | "history" | "inbox" | "proposal"
+                    ),
+            )?;
+            semantic(db.query_row("SELECT EXISTS(SELECT 1 FROM memory_binding_handles h JOIN memory_bindings b USING(actor,client,project)
+                WHERE h.actor=? AND h.id=?)",params![actor,text(&v["binding_id"])?],|row|row.get(0))?)?;
+        } else if action == "MEMORY_RETRY" {
             let prior: J = decode(r.get(3)?)?;
             let actor: String = r.get(1)?;
             uuid(text(&prior["operation_id"])?)?;

@@ -114,7 +114,7 @@ pub(super) fn source_version(db: &Connection, project: ProjectId, src: SourceId)
         |row| row.get(0),
     )?)
 }
-fn check_origin(db: &Connection, rev: Revision) -> Result<()> {
+pub(super) fn check_origin(db: &Connection, rev: Revision) -> Result<()> {
     if let Source::ProjectReference(project, src) = rev.origin.source {
         let seq = source_version(db, project, src)?;
         check(db.query_row(

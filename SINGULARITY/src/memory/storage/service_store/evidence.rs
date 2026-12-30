@@ -19,7 +19,10 @@ pub(super) fn restore_registry(db: &Connection) -> Result<()> {
         } else {
             "DELETE FROM memory_sources WHERE project=? AND source=?"
         };
-        check(db.execute(sql, params![id(project)?, id(source)?])? == 1)?;
+        // The v2 writer audited every withdrawal, including an absent
+        // source. This exception only reconstructs historical v2 DELETEs.
+        let changed = db.execute(sql, params![id(project)?, id(source)?])?;
+        check(changed == 1 || (!allow && changed == 0))?;
     }
     Ok(())
 }

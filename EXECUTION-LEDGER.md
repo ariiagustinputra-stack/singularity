@@ -1,0 +1,75 @@
+# SINGULARITY · ledger eksekusi
+
+Pemilik keputusan akhir adalah Axell. Dokumen ini mencatat bukti per checkpoint dan urutan kerja. [Master Blueprint](MASTER-BLUEPRINT.md), [kriteria Slice 1](SINGULARITY/ACCEPTANCE-TESTS.md), [Slice 2](SINGULARITY/SLICE-2.md) dan [keputusan K1–K6](SINGULARITY/SLICE-2C-DECISIONS.md) tetap menjadi acuan. PASS terbatas pada kasus yang dijalankan. BLOCKED menandakan dependensi yang belum terpenuhi. NOT TESTED berarti tidak ada bukti eksekusi pada checkpoint itu.
+
+## Rekonsiliasi awal · 30 Desember 2026
+
+- GitHub dan main lokal berada pada `b209e97d547451787b0f72e539139c43fa380aeb`. Parent kedua adalah P1 `55eea37195494656a8e66f52967c5984610dac2d`. Slice 1, 2A, 2B dan P1 berada di main. Status historis tidak menggantikan regresi pada SHA baru.
+- Branch `feature/slice-2c-p2` memiliki urutan linear dari main melalui `d7af8f1`, `e4eb98c`, `f58fd96`, amendemen P2A `3eecbbe74138f5f244e8005914c28a93eb294486`, lalu checkpoint P2B `b22d0ef0a47bd50deb2c2fd2184ea2c68cebf939`. Saat rekonsiliasi, remote masih di amendemen, P2B hanya lokal, working tree bersih dan tidak ada PR P2.
+- Inventaris awal mencakup instruksi di crate, kontrak, laporan, migrasi, source dan tes Rust, schema, serta workflow. Pemeriksaan struktur dan diff tidak menggantikan review independen. Lima berkas workflow yang tersimpan hanya mendefinisikan pemicu manual. Workflow Windows di root membatasi tes pada lib, slice1_acceptance dan windows_native. CI layanan 2C **BLOCKED** sampai ada persetujuan Axell atas perubahan workflow dan hasil aktual.
+- Rencana P2 mencakup migrasi eksplisit di salinan terisolasi, prefix 2B, mutasi, validasi dan recovery. Lihat [manifest fisik](SINGULARITY/SLICE-2C-P2A-SCHEMA-MANIFEST.md), [amendemen](SINGULARITY/SLICE-2C-P2A-CONTRACT-AMENDMENT.md) dan [bukti P2B per identitas](SINGULARITY/SLICE-2C-P2B-REGRESSION.md). Daftar berkas awal dapat direproduksi dengan `git diff --name-status b209e97 b22d0ef` (23 berkas). Tidak ada aktivasi produksi.
+- Regresi awal b22d0ef pada Windows x64 menunjukkan PASS untuk format, Clippy, build release, 114 tes Rust dan dua doctest. Discovery cocok dengan eksekusi per nama. Dari 30 identitas, 22 baru dijalankan di Core. Dua tes injeksi tambahan terhadap validator retry kemudian menunjukkan FAIL. Bukti dan tindak lanjut dicatat terpisah dari baseline.
+
+## Urutan eksekusi dan syarat kelulusan
+
+| Tahap | Implementasi dan bukti yang masih diperlukan | Dependensi dan status |
+|---|---|---|
+| P2 | Review diff DDL, upgrade, mutasi dan validator. Ulang R1–R3, replay, recovery marker dan regresi native. Pisahkan persetujuan desain dari pemeriksaan source. | P1 di main. P2 menunggu review per SHA dan keputusan merge Axell. |
+| P3 | Lengkapi admission, autentikasi ulang, jalur consent sekali pakai, typed errors, pencabutan dan serialisasi R/H. Uji C-03 serta C-04 r1–r6 dengan sink akhir dan barrier. | Bergantung P2. H transport NOT TESTED. |
+| P4 | Perubahan sumber, bukti bertentangan, trusted time, expiry, retensi, purge dan backup. Buktikan C-01, C-06, termasuk riwayat yang tidak memulihkan data. | Bergantung P3. Bukti konflik NOT TESTED. |
+| P5 | Filter berizin sebelum ranking, keyset stabil, clock, epoch, horizon ACL dan cursor tanpa kebocoran. Sertakan kontrol lintas ruang dan Client C-02, C-05. | Bergantung P4. Search NOT TESTED. |
+| P6 | REST loopback, CLI JSON, discovery terfilter, versi, satu decoder tepercaya, sink nyata. Bandingkan implementasi dengan OpenAPI dan JSON Schema. Uji jalur online dan offline, termasuk penolakan serta redaksi C-07. | Bergantung P3–P5. Transport memori NOT TESTED. |
+| P7 | Bukti per subkasus semua 30 identitas C, regresi 101 kriteria, A dan B. Discovery per target, CI, checksum dan smoke binary CI. | Bergantung P6. Penerimaan C-01–C-07 BLOCKED. |
+| 2D | Adaptor terisolasi, MCP stdio dan Streamable HTTP, REST, CLI, SDK opsional dan pertukaran data tersaring. Pin standar resmi saat implementasi. D-01–06 perlu bukti nyata, terpisah untuk setiap binding dan aplikasi. | Bergantung pada kontrak Core yang lulus. NOT TESTED. |
+| Desktop Windows 11 x64 | Aplikasi Rust mandiri melalui Core. Dashboard, Agent, Client/binding, eksplorasi memori, approval, revisi, izin/consent, proyek/namespace, audit, pencarian, registry, adaptor/MCP, konfigurasi, backup/recovery dan keamanan. Uji aksesibilitas, tata letak, konfirmasi destruktif dan larangan SQLite langsung. | API tepercaya dan kebijakan operasional wajib tersedia. NOT TESTED. |
+| 2E dan distribusi | E-01–06, pengujian ancaman, klien nyata lintas sesi/model/provider, offline, beban, pemulihan, release x64, installer dan portable, upgrade konfigurasi, uninstall yang menjaga data, SHA-256, panduan dan catatan rilis. | Ambang E-04 ditetapkan Axell sebelum pengukuran. Release memerlukan review independen dan otorisasi akhir. NOT TESTED. |
+
+Matriks kompatibilitas wajib meliputi Codex, Friday, OpenCode, Claude Code, Claude Desktop, Gemini CLI, Kilo Code, Cline, Roo Code, Cursor, Aider, Hermes, OpenHands, LangGraph, CrewAI, AutoGen dan klien lokal/kustom. Semua integrasi Universal Memory tersebut **NOT TESTED** pada P2. Pisahkan versi protokol, implementasi lain dan bukti aplikasi nyata. Jangan pasang klien historis. Biarkan cakupan terkait tertahan bila tidak ada lingkungan yang diizinkan.
+
+## Kendali berkelanjutan
+
+Simpan SHA, diff berkas, fixture, discovery, eksekusi, temuan dan risiko per milestone. Gunakan [aturan review](AGENTS.md). Jangan membuka DB produksi, memperluas otorisasi, mengaktifkan disclosure privat Agent, mengubah workflow atau billing, merge atau merilis. Jangan menganggap akun Owner atau tes SQL sebagai bukti konfirmasi manusia. Tidak ada penerimaan final selama masih ada gate wajib tanpa bukti, cacat kritis/tinggi, risiko yang belum diterima, atau keputusan Axell yang belum diberikan.
+
+## P2 · penguatan validator dan recovery
+
+Checkpoint kode `e4f32948c29f827cbcd099d1471626591b38f70f` di atas `b22d0ef`. [Bukti per nama dan checksum](SINGULARITY/SLICE-2C-P2-EVIDENCE.json) merekam hasil pada tree kode ini. Perubahan berikutnya pada ledger dan bukti tidak mengubah binary.
+
+| Berkas | Perubahan |
+|---|---|
+| AGENTS.md | Pemisahan kewenangan dan siklus review. |
+| SINGULARITY/src/memory/storage/service_store/mod.rs | Guard memakai waktu event sukses terakhir, termasuk retry. |
+| SINGULARITY/src/memory/storage/service_store/replay.rs | Rekonstruksi hak pada slot retry, verifikasi binding historis, tenggat, visibilitas kepala dan keunikan operation_id. |
+| SINGULARITY/src/database/service_tests.rs | Tiga injeksi retry dan satu tes dengan enam penghentian proses. |
+| SINGULARITY/scripts/verify_service.py, test_verify_service.py | Pemeriksa lokal dan empat kontrol. Tidak ada perubahan GitHub Actions. |
+
+### Reproduksi dan temuan
+
+- **MEDIUM · replay historis**. Pada validator b22d0ef, setelah approval, injeksi event MEMORY_RETRY berantai sah dengan waktu approval dikurangi 1 ms, atau setelah archive, lolos pemeriksaan. Dua tes awal FAIL dengan pesan `semantically invalid retry accepted`. Reproduksi menggunakan API audit internal di transaksi sintetis. Kanal umum writer menolak nama MEMORY_* sehingga tidak terbukti ada injeksi dari klien. Sekarang tes `replay_refuses_backdated_retry` dan `replay_refuses_invisible_approval_retry` menuntut kegagalan semantik spesifik setelah chain dan FK lulus. Tes `replay_refuses_duplicate_operation_id` memeriksa pemakaian ID operasi dua kali. Ketiganya menerima kontrol positif retry sebelum fault, lalu rollback dan verifikasi state. **PASS**.
+- **Crash**. `v3_crash_upgrade_revoke_and_purge` mengharuskan exit 73 dari child sebelum dan setelah COMMIT untuk tiga operasi. Periksa dua pembukaan ulang, chain, versi atau status, jumlah audit, receipt, tombstone dan calon sesuai operasi. Marker transisi dengan DB lama menahan akses, DB yang sudah commit harus dapat dibuka. **PASS**. Ini simulasi penghentian proses, tidak mencakup hilangnya daya fisik.
+- **Risiko bersama**. Replay dan writer masih berbagi pemeriksaan ACL, retry dan sebagian mutasi. Query terpisah memeriksa kepala dan deadline approval saat retry. Pertahankan injeksi R1–R3, kontrol lintas-binding dan review eksternal. Bukti setelah purge tidak merekonstruksi byte yang sudah dibuang. Waktu event dalam database belum membuktikan sumber waktu eksternal atau tahan rollback seluruh bukti oleh admin. Consent manusia dan penyerahan respons belum dibuktikan.
+
+### Cara verifikasi dari crate SINGULARITY
+
+Gunakan Windows 11 x64 build 26100, toolchain Rust 1.99.0 dan data sementara. Ganti `python` dengan interpreter Python lokal yang tersedia. Jangan gunakan database operasional.
+
+```text
+cargo fmt --all -- --check
+cargo clippy --offline --locked --all-targets --all-features -- -D warnings
+cargo test --offline --locked --all-features -- --list
+cargo test --offline --locked --all-features --no-fail-fast -- --test-threads=4
+cargo test --offline --locked --doc
+cargo build --offline --locked --release
+python -B scripts/test_verify_service.py
+python -I -B scripts/verify_service.py
+python -I -B scripts/verify_sqlite.py
+python -I -B scripts/verify_workflow_order.py
+python -I -B scripts/verify_native.py
+python -I -B scripts/verify_native.py --memory-schema
+```
+
+- **PASS** format, Clippy tanpa warning, build release offline, 72 library, 0 binary, 22 memory_service, 18 slice1_acceptance, 6 windows_native dan dua doctest compile-fail. Total 118 tes Rust dan dua doctest, nol gagal, ignored atau filtered. Discovery sama per nama dan target, tanpa menghitung proses anak atau rerun. Empat tes pemeriksa PASS. Perbandingan doctest mengabaikan hanya sufiks tampilan compile fail.
+- **PASS** SQLite DDL v1 15/15, pemeriksaan statis urutan workflow, probe scripts/verify_offline.rs di sandbox yang menolak koneksi dengan WSAEACCES 10013, CLI dan HTTP loopback v1 serta v2 pada fixture terpisah. Smoke menguji resource, bukan transport memori. Hash binary lokal di JSON hanya mengidentifikasi build ini.
+- **BLOCKED** gate penuh memory_service. Pemeriksa lokal keluar dengan 2 saat 22 identitas ditemukan dan lulus namun delapan belum tersedia. Exit 1 untuk kesalahan verifier, Cargo atau bukti tidak konsisten. Exit 0 kelak hanya membuktikan kecocokan nama dan hasil, bukan kelengkapan subkasus. **NOT TESTED** c01::evidence_conflict, c04::r2_revoke_before_handoff, c04::r4_handoff_first, c04::r5_revoke_first dan keempat c05. Seluruh bukti transport memori, CI pada SHA ini, integrasi aplikasi dan simulasi kehilangan daya fisik masih terbuka.
+- P2 siap untuk tinjauan source dan diff terhadap b209e97. Verifikasi ulang temuan awal pada kode aktual, periksa semantik replay di luar jalur writer, perlindungan bukti historis dan batas karantina. Persetujuan desain lama tidak mencakup checkpoint ini. Tidak ada klaim penerimaan penuh C atau otorisasi produksi.
+
+Axell menyetujui penambahan pemeriksaan target memory_service pada tahap validasi CI saat 30 identitas tersedia. Izin terbatas pada discovery dan eksekusi tersebut. Pemicu otomatis dan billing tidak berubah. Workflow belum diubah dalam checkpoint P2.

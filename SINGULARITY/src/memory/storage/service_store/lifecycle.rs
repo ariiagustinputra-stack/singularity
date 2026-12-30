@@ -96,13 +96,21 @@ pub(super) fn proposal(db: &Connection, q: &str) -> Result<(Revision, i64, bool)
 // The v2 configuration slot is the version of a source, not the later
 // schema transition. Withdrawing and re-registering the same ID invalidates
 // older candidates. Changes via future v3 source operations must participate.
-fn source_version(db: &Connection, project: ProjectId, src: SourceId) -> Result<i64> {
+pub(super) fn source_version(db: &Connection, project: ProjectId, src: SourceId) -> Result<i64> {
     check(load(db)?.sources.contains(&(project, src)))?;
     Ok(db.query_row(
         "SELECT max(sequence) FROM audit_log WHERE action='MEMORY_COMMIT'
-         AND json_extract(payload,'$.event')='configure'
-         AND json_extract(payload,'$.subject')=?",
-        [encode(("source", project, src, true))?],
+         AND ((json_extract(payload,'$.event')='configure'
+              AND json_extract(payload,'$.subject')=?)
+          OR (json_extract(payload,'$.event')='1.0/source'
+              AND json_extract(payload,'$.delta.project_id')=?
+              AND json_extract(payload,'$.delta.target')=?
+              AND json_extract(payload,'$.delta.action') IN ('register','change')))",
+        params![
+            encode(("source", project, src, true))?,
+            id(project)?,
+            id(src)?
+        ],
         |row| row.get(0),
     )?)
 }
@@ -127,11 +135,13 @@ pub(super) fn retry_allowed(db: &Connection, d: &J, now: i64) -> Result<()> {
                 !purged(db, &format!("proposal:{target}"))? && num(&d["proposal_version"])? == v,
             )?;
             if d["action"] == "approve" {
+                evidence::usable(db, text(&d["result"])?)?;
                 check(db.query_row("SELECT EXISTS(SELECT 1 FROM memory_entries WHERE current_id=? AND status='Active' AND expires>?)",params![text(&d["result"])?,now],|r|r.get(0))?)?;
             } else {
                 check(now < r.deadline().ok_or_else(deny)?)?;
             }
         }
+        "evidence" | "register" | "withdraw" | "change" => evidence::retry(db, d, now)?,
         "archive" | "shorten" | "revoke" | "close" | "purge" => {}
         _ => return Err(deny()),
     }
@@ -173,7 +183,9 @@ pub(super) fn mutate(
     d["path"] = json!(i.path);
     d["action"] = json!(i.action());
     d["scope"] = json!(a.scope);
-    d["entry_id"] = json!(entry);
+    if i.op != "source" {
+        d["entry_id"] = json!(entry);
+    }
     d["target"] = json!(target);
     d["digest"] = if let Some(old) = erased {
         old["digest"].clone()
@@ -199,11 +211,23 @@ pub(super) fn mutate(
         ],
     )?;
     db.execute("UPDATE memory_catalog SET generation=generation+1", [])?;
+    if i.op == "source" {
+        db.execute(
+            "UPDATE memory_catalog SET policy_epoch=?",
+            [derived(&seed, "epoch")],
+        )?;
+        // Invalidate outstanding cursors even for shared-space derivatives.
+        db.execute(
+            "UPDATE memory_spaces SET policy_epoch=(SELECT generation FROM memory_catalog)",
+            [],
+        )?;
+        return evidence::source(db, b, v, d, seq, now);
+    }
     cas(db.execute(
         "UPDATE memory_spaces SET catalog_epoch=(SELECT generation FROM memory_catalog) WHERE id=?",
         [&a.scope],
     )?)?;
-    if matches!(i.action(), "revoke" | "close" | "purge") {
+    if matches!(i.action(), "revoke" | "close" | "purge" | "evidence") {
         db.execute(
             "UPDATE memory_catalog SET policy_epoch=?",
             [derived(&seed, "epoch")],
@@ -224,6 +248,7 @@ pub(super) fn mutate(
         b,
     };
     match i.op.as_str() {
+        "evidence" => evidence::decide(db, b, v, d, seq, now),
         "propose" => step.propose(v, d, &a.scope),
         "review" => step.review(v, d, i.action()),
         _ if v["target"] == "proposal" && i.action() != "purge" => step.review(v, d, i.action()),
@@ -275,6 +300,7 @@ impl Step<'_> {
         };
         let base = v["base_revision_id"].as_str();
         if let Some(head) = base {
+            evidence::usable(db, head)?;
             let prior = revision(db, eid(entry)?, None)?;
             check(
                 prior.kind == k
@@ -335,6 +361,11 @@ impl Step<'_> {
             "comment" | "approve" | "reject" => {
                 check(json!(base) == v["base_revision_id"])?;
                 check_origin(db, rev)?;
+                if action == "approve" {
+                    if let Some(parent) = base.as_deref() {
+                        evidence::usable(db, parent)?;
+                    }
+                }
                 let basis = if legacy {
                     Basis::Legacy(rev.id)
                 } else {

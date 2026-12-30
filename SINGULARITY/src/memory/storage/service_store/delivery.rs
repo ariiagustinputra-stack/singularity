@@ -70,7 +70,7 @@ pub(crate) fn envelope(c: &Command, r: Receipt) -> Result<Envelope> {
             },
             200,
         ),
-        ("archive" | "revoke" | "retention" | "purge", None, None) => {
+        ("archive" | "revoke" | "retention" | "purge" | "evidence" | "source", None, None) => {
             success(op, dto::Receipt { receipt_id }, 200)
         }
         _ => Err(deny()),
@@ -85,7 +85,7 @@ fn validate_release(
     committed: i64,
 ) -> Result<(i64, i64)> {
     verify_state(db)?;
-    let now = now_unix_ms();
+    let now = utc(&c.clock)?;
     check(now >= committed)?;
     let current = guard(db, &c.proof, &c.input, c.confirmation.as_ref(), now)?;
     let old = &c.guard.authorization;
@@ -145,8 +145,10 @@ pub(crate) fn dispatch<T, E>(
             let _ = reply.send(Err(map(e)));
         }
         Ok((value, _lease, checked, horizon)) => {
-            let now = now_unix_ms();
-            if now < checked || now >= horizon || live(&c, now).is_err() {
+            let ok = utc(&c.clock).is_ok_and(|now| {
+                now >= checked && before(&c, now, horizon).is_ok() && live(&c, now).is_ok()
+            });
+            if !ok {
                 let _ = reply.send(Err(map(deny())));
             } else {
                 // No await, IO, callback or second writer turn before send.

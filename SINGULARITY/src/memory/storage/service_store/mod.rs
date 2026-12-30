@@ -1,13 +1,14 @@
 //! Trusted Core only. No transport, admin bypass or database handle in the request.
 use super::*;
 use crate::database::{self, memory_schema, run_foreign_key_check};
-use crate::memory::service::{dto, Intent};
+use crate::memory::service::{clock::InstanceClock, dto, Clock, Intent};
 use rusqlite::{types::Value as Cell, Transaction};
 use serde_json::{json, Value as J};
 use std::collections::BTreeMap;
 mod delivery;
 pub(crate) use delivery::{dispatch, envelope, public_error};
 pub use delivery::{Envelope, Pending};
+mod evidence;
 mod lifecycle;
 mod prefix;
 mod replay;
@@ -20,6 +21,8 @@ pub(crate) use replay::{invalidate, transition, verify};
 #[derive(Clone, Copy)]
 pub enum Route<'a> {
     Propose,
+    Evidence,
+    Source,
     Review(&'a str),
     Archive(&'a str),
     Purge(&'a str),
@@ -35,6 +38,14 @@ impl Input {
     fn parse(route: Route<'_>, bytes: &[u8]) -> Result<Self> {
         use dto::decode as wire;
         let (op, path) = match route {
+            Route::Source => {
+                wire::<dto::SourceControl>(bytes).map_err(|_| deny())?;
+                ("source", None)
+            }
+            Route::Evidence => {
+                wire::<dto::EvidenceControl>(bytes).map_err(|_| deny())?;
+                ("evidence", None)
+            }
             Route::Propose => {
                 wire::<dto::Propose>(bytes).map_err(|_| deny())?;
                 ("propose", None)
@@ -179,6 +190,7 @@ struct Authorization {
 }
 #[derive(PartialEq)]
 struct Guard {
+    horizon: i64,
     requires_consent: bool,
     authorization: Authorization,
     effect: Option<(String, i64)>,
@@ -202,6 +214,43 @@ fn access(db: &Connection, b: Binding, input: &Input, now: i64) -> Result<Access
             .or(v["entry_id"].as_str())
             .map(str::to_owned)
     });
+    if input.op == "source" {
+        // The receipt is globally keyed under @owner. Authorization itself
+        // requires the specific project binding and explicit project Admin.
+        let scope = Scope {
+            namespace: Namespace::Project(b.project),
+            class: Classification::Project,
+        };
+        let _ = space(db, scope)?;
+        check(
+            now > 0
+                && b.actor == p.owner
+                && p.in_scope(b, scope)
+                && p.clients
+                    .get(&b)
+                    .is_some_and(|c| c.delivery == Delivery::Local)
+                && Policy::matches_rules(&p.rules, b, scope, None, Permission::Admin, now),
+        )?;
+        let mut horizon = i64::MAX;
+        for r in p
+            .rules
+            .iter()
+            .filter(|r| r.binding == b && r.permission == Permission::Admin && r.expires_ms > now)
+        {
+            // This operation cannot be narrowed to exclude a denied entry.
+            check(r.effect != Effect::Deny)?;
+            horizon = horizon.min(r.expires_ms);
+        }
+        return Ok(Access {
+            scope: "@owner".into(),
+            entry: None,
+            target: Some(text(&v["source_id"])?.into()),
+            consent: true,
+            digest: input.digest(b, "@owner")?,
+            epoch: p.epoch,
+            horizon,
+        });
+    }
     let (s, e, intent) = match input.op.as_str() {
         "propose" => (
             text(&v["space_id"])?.to_owned(),
@@ -277,7 +326,7 @@ fn access(db: &Connection, b: Binding, input: &Input, now: i64) -> Result<Access
         )?)?;
     }
     let digest = input.digest(b, &s)?;
-    let horizon = p
+    let mut horizon = p
         .rules
         .iter()
         .filter(|rule| {
@@ -290,6 +339,14 @@ fn access(db: &Connection, b: Binding, input: &Input, now: i64) -> Result<Access
         .map(|rule| rule.expires_ms)
         .min()
         .unwrap_or(i64::MAX);
+    if input.op == "evidence" {
+        let expiry:i64=db.query_row("SELECT min(e.expires,x.deadline) FROM memory_entries e
+           JOIN memory_revisions r ON r.entry=e.id JOIN memory_revision_effects x ON x.revision=r.id
+           WHERE e.id=? AND e.space=? AND r.id=? AND e.status='Active' AND x.state IN ('Active','Superseded')",
+           params![e,s,text(&v["revision_id"])?],|r|r.get(0))?;
+        check(now < expiry)?;
+        horizon = horizon.min(expiry);
+    }
     Ok(Access {
         horizon,
         scope: s,
@@ -311,6 +368,7 @@ pub struct Command {
     guard: Guard,
     issued: i64,
     start: Instant,
+    clock: std::sync::Arc<InstanceClock>,
     _permit: tokio::sync::OwnedSemaphorePermit,
     #[cfg(test)]
     pub(crate) fault: Option<&'static str>,
@@ -356,6 +414,7 @@ fn inspect_request(db: &Connection, proof: &Proof, i: &Input, now: i64) -> Resul
         )
         .optional()?;
     Ok(Guard {
+        horizon: a.horizon,
         requires_consent: a.consent,
         authorization: Authorization {
             path: db.path().ok_or_else(deny)?.into(),
@@ -394,14 +453,14 @@ impl database::WriterHandle {
     /// credentials. All inputs and the output shape are frozen at issuance.
     pub fn confirm_memory(&self, challenge: Challenge, owner: SecretToken) -> Result<Command> {
         let Challenge(mut c) = challenge;
-        let observed = now_unix_ms();
+        let observed = utc(&self.clock)?;
         if c.session != self.session || live(&c, observed).is_err() {
             return Err(self.reject_memory(observed));
         }
         let db = database::open_reader_connection(self.db_path())?;
         let tx = db.unchecked_transaction()?;
         verify_state(&tx)?;
-        let now = now_unix_ms();
+        let now = utc(&self.clock)?;
         let current = guard(&tx, &c.proof, &c.input, Some(&owner), now)
             .map_err(|_| self.reject_memory(observed.max(now)))?;
         if now < observed || live(&c, now).is_err() || current != c.guard {
@@ -437,7 +496,7 @@ impl database::WriterHandle {
             .clone()
             .try_acquire_owned()
             .map_err(|_| DatabaseError("memory admission full".into()))?;
-        let issued = now_unix_ms();
+        let issued = utc(&self.clock)?;
         let input = Input::parse(route, bytes).map_err(|_| self.reject_memory(issued))?;
         let db = database::open_reader_connection(self.db_path())?;
         let tx = db.unchecked_transaction()?;
@@ -459,14 +518,25 @@ impl database::WriterHandle {
             guard,
             issued,
             start,
+            clock: self.clock.clone(),
             _permit: permit,
             #[cfg(test)]
             fault: None,
         })
     }
 }
+fn utc(clock: &InstanceClock) -> Result<i64> {
+    clock.sample().map(|s| s.utc_ms).map_err(|_| deny())
+}
+fn before(c: &Command, now: i64, horizon: i64) -> Result<()> {
+    check(
+        now >= c.issued
+            && now < horizon
+            && c.start.elapsed().as_millis() < (horizon - c.issued) as u128,
+    )
+}
 fn live(c: &Command, now: i64) -> Result<()> {
-    check(now >= c.issued)?;
+    before(c, now, c.guard.horizon)?;
     if now - c.issued >= 30_000 || c.start.elapsed() >= Duration::from_secs(15) {
         return Err(DatabaseError("memory deadline reached".into()));
     }
@@ -496,7 +566,7 @@ fn execute(
     check(db.query_row("SELECT (SELECT foreign_keys FROM pragma_foreign_keys)=1 AND (SELECT recursive_triggers FROM pragma_recursive_triggers)=1 AND (SELECT synchronous FROM pragma_synchronous)=2 AND (SELECT journal_mode FROM pragma_journal_mode)='wal'",[],|r|r.get(0))?)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     verify_state(&tx)?;
-    let now = now_unix_ms();
+    let now = utc(&c.clock)?;
     let actor = id(c.proof.binding.actor)?;
     tx.execute_batch("SAVEPOINT request")?;
     let result = (|| {
@@ -603,7 +673,7 @@ fn execute(
     run_foreign_key_check(&tx)?;
     crate::audit::verify_audit_chain(&tx).map_err(|_| deny())?;
     let head = verify(&tx)?;
-    let end = now_unix_ms();
+    let end = utc(&c.clock)?;
     live(c, end)?;
     check(end >= now)?;
     let epoch = access(&tx, c.proof.binding, &c.input, end)?.epoch;
@@ -614,7 +684,7 @@ fn execute(
         let d = &frame["delta"];
         retry_allowed(&tx, d, end)?;
         let (candidate, _, _) = proposal(&tx, text(&d["target"])?)?;
-        check(end < candidate.deadline().ok_or_else(deny)?)?;
+        before(c, end, candidate.deadline().ok_or_else(deny)?)?;
     }
     if let Some((_, Some(ref result))) = receipt.review {
         check(tx.query_row(

@@ -282,6 +282,174 @@ fn retire(h: &str) -> Value {
 
 mod c01 {
     #[tokio::test]
+    async fn evidence_conflict() {
+        use super::*;
+        let s = Service::new();
+        let a = key();
+        let b = key();
+        let change =
+            |src: &str, action: &str| json!({"source_id":src,"action":action,"retry_key":key()});
+        let registration = change(&a, "register");
+        assert!(s
+            .w
+            .prepare_memory(
+                s.f.proof(s.f.root, &s.token),
+                Route::Source,
+                registration.to_string().as_bytes(),
+                None
+            )
+            .is_err());
+        let first = s.send(Route::Source, &registration).await.unwrap();
+        assert_eq!(
+            s.send(Route::Source, &registration)
+                .await
+                .unwrap()
+                .receipt_id,
+            first.receipt_id
+        );
+        s.send(Route::Source, &change(&b, "register"))
+            .await
+            .unwrap();
+
+        let mut body = s.input();
+        body["source"] = json!({"type":"project_reference","source_id":a});
+        let original = s
+            .send(Route::Propose, &body)
+            .await
+            .unwrap()
+            .candidate
+            .unwrap();
+        let head = s.approve(&original, None).await;
+        let status = |revision: &str| {
+            s.db()
+                .query_row(
+                    "SELECT evidence FROM memory_revision_effects WHERE revision=?",
+                    [revision],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        let decision = |source: &str, expected: &str, next: &str| {
+            json!({"entry_id":original.2,"revision_id":head,
+           "expected_evidence":expected,"next_evidence":next,"source_id":source,"retry_key":key()})
+        };
+        assert_eq!(status(&head), "Unverified");
+        assert!(s
+            .send(Route::Evidence, &decision(&key(), "unverified", "verified"))
+            .await
+            .is_err());
+        let verify = decision(&a, "unverified", "verified");
+        let accepted = s.send(Route::Evidence, &verify).await.unwrap();
+        assert_eq!(status(&head), "Verified");
+        assert_eq!(
+            s.send(Route::Evidence, &verify).await.unwrap().receipt_id,
+            accepted.receipt_id
+        );
+        let wrong = decision(&b, "unverified", "disputed");
+        assert_eq!(
+            s.send(Route::Evidence, &wrong).await.unwrap_err().0,
+            "CONFLICT"
+        );
+        let next = s.propose(Some((&original.2, &head))).await;
+        let child = s.approve(&next, Some(&head)).await;
+        let blocked = s.propose(Some((&original.2, &child))).await;
+        let conflict = decision(&b, "verified", "disputed");
+        let prepared = s.command(
+            Route::Review(&blocked.0),
+            &review(&blocked, "approve", Some(&child)),
+        );
+        let receipt = s.send(Route::Evidence, &conflict).await.unwrap();
+        assert!(receipt.candidate.is_none() && receipt.review.is_none());
+        assert_eq!(status(&head), "Disputed");
+        assert_eq!(status(&child), "Stale");
+        assert!(s.w.service(prepared).await.is_err());
+        assert!(s
+            .send(
+                Route::Review(&blocked.0),
+                &review(&blocked, "approve", Some(&child))
+            )
+            .await
+            .is_err());
+        assert!(s.send(Route::Evidence, &verify).await.is_err());
+
+        let fresh = || {
+            let mut input = body.clone();
+            input["retry_key"] = json!(key());
+            input
+        };
+        let pending = s
+            .send(Route::Propose, &fresh())
+            .await
+            .unwrap()
+            .candidate
+            .unwrap();
+        let published = s
+            .send(Route::Propose, &fresh())
+            .await
+            .unwrap()
+            .candidate
+            .unwrap();
+        let public = s.approve(&published, None).await;
+        s.send(Route::Source, &change(&a, "change")).await.unwrap();
+        assert_eq!(status(&public), "Stale");
+        assert!(s
+            .send(
+                Route::Review(&pending.0),
+                &review(&pending, "approve", None)
+            )
+            .await
+            .is_err());
+        s.send(Route::Source, &change(&b, "withdraw"))
+            .await
+            .unwrap();
+        assert!(
+            s.send(Route::Evidence, &conflict).await.is_err(),
+            "evidence replay must not survive withdrawal of the cited source"
+        );
+        s.send(Route::Source, &change(&b, "register"))
+            .await
+            .unwrap();
+        assert!(
+            s.send(Route::Evidence, &conflict).await.is_err(),
+            "replacement registration must not authorize a historical decision"
+        );
+        let withdraw = change(&a, "withdraw");
+        s.send(Route::Source, &withdraw).await.unwrap();
+        assert!(s.send(Route::Propose, &fresh()).await.is_err());
+        s.send(Route::Source, &change(&a, "register"))
+            .await
+            .unwrap();
+        assert!(s.send(Route::Source, &withdraw).await.is_err());
+        assert_eq!(status(&public), "Stale");
+        assert!(s
+            .send(
+                Route::Review(&pending.0),
+                &review(&pending, "approve", None)
+            )
+            .await
+            .is_err());
+        let after = s
+            .send(Route::Propose, &fresh())
+            .await
+            .unwrap()
+            .candidate
+            .unwrap();
+        let new_public = s.approve(&after, None).await;
+        assert_eq!(status(&new_public), "Unverified");
+        assert_eq!(status(&head), "Disputed");
+        s.state();
+        let reopened = s.f.open();
+        assert_eq!(count(&reopened, "memory_sources"), 2);
+        assert_eq!(
+            count(
+                &reopened,
+                "memory_revision_effects WHERE evidence='Disputed'"
+            ),
+            1
+        );
+    }
+
+    #[tokio::test]
     async fn legacy_projection() {
         let (f, t, mut db) = prepare();
         let a = f.enroll(&mut db, f.b);

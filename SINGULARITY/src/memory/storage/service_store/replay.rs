@@ -516,6 +516,43 @@ fn obligations(db: &Connection, seq: i64, d: &J) -> Result<()> {
     }
     Ok(())
 }
+// Reconstruct entitlement at this audit slot, never from the live tip. The
+// original mutation has already established the digest and receipt binding.
+// No replay can establish that a human actually supplied consent.
+fn verify_retry(db: &Connection, actor: String, prior: &J, seq: i64, now: i64) -> Result<()> {
+    let (client, project, event, payload): (String, String, String, String) = db.query_row(
+        "SELECT t.client,t.project,t.operation,a.payload
+         FROM memory_service_receipts t JOIN audit_log a ON a.sequence=t.audit_seq
+         JOIN memory_binding_handles h ON h.id=t.binding AND h.actor=t.actor
+             AND h.client=t.client AND h.project=t.project
+         WHERE t.id=? AND t.actor=? AND t.audit_seq<? AND a.action='MEMORY_COMMIT'",
+        params![text(&prior["prior_receipt_id"])?, actor, seq],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )?;
+    let frame: J = decode(payload)?;
+    let d = &frame["delta"];
+    let (input, _) = replay_input(db, &event, d)?;
+    let grant = access(db, binding(actor, client, project)?, &input, now)?;
+    semantic(d["scope"] == grant.scope)?;
+    // Check approval visibility independently of the writer's retry predicate.
+    // A later purge cannot erase the obligation at this historical slot.
+    if d["action"] == "approve" {
+        semantic(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_entries e
+             JOIN memory_revision_effects x ON x.revision=e.current_id
+             WHERE e.id=? AND e.current_id=? AND e.status='Active' AND x.state='Active'
+               AND e.expires=x.deadline AND x.deadline>?)",
+            params![text(&d["entry_id"])?, text(&d["result"])?, now],
+            |r| r.get(0),
+        )?)?;
+    }
+    if matches!(input.op.as_str(), "review" | "propose") {
+        let (candidate, _, _) = proposal(db, text(&d["target"])?)?;
+        semantic(now < candidate.deadline().ok_or_else(deny)?)?;
+    }
+    retry_allowed(db, d, now)
+}
+
 pub(crate) fn verify(src: &Connection) -> Result<String> {
     let cut: i64 = src.query_row("SELECT transition_seq FROM memory_transition", [], |r| {
         r.get(0)
@@ -535,10 +572,16 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
     // Historical snapshots that depended on destroyed bytes are commitments.
     // After the last destructive slot, require exact snapshot equality again.
     let last_removal:i64=src.query_row("SELECT coalesce(max(sequence),0) FROM audit_log WHERE action='MEMORY_COMMIT' AND sequence>=? AND (json_extract(payload,'$.event')='invalidate_actor' OR json_extract(payload,'$.delta.action')='purge')",[cut],|r|r.get(0))?;
+    let mut operations = std::collections::HashSet::new();
     let mut last_utc = 0;
     while let Some(r) = rows.next()? {
         let seq: i64 = r.get(0)?;
         let action: String = r.get(2)?;
+        let now: i64 = r.get(5)?;
+        if matches!(action.as_str(), "MEMORY_COMMIT" | "MEMORY_RETRY") {
+            semantic(now >= last_utc)?;
+            last_utc = now;
+        }
         if action == "MEMORY_COMMIT" {
             let actor: String = r.get(1)?;
             let payload: String = r.get(3)?;
@@ -546,9 +589,6 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
             check(
                 crate::resolver::canonical::serialize_canonical(&v).map_err(|_| deny())? == payload,
             )?;
-            let now: i64 = r.get(5)?;
-            check(now >= last_utc)?;
-            last_utc = now;
             let event = text(&v["event"])?;
             let d = &v["delta"];
             if seq == cut {
@@ -563,6 +603,7 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
                 )?;
                 invalidate_rows(&db, d, now)?;
             } else {
+                semantic(operations.insert(text(&d["operation_id"])?.to_owned()))?;
                 let (input, erased) = replay_input(src, event, d)?;
                 complete &= !erased;
                 let b = binding(
@@ -595,7 +636,8 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
             let actor: String = r.get(1)?;
             uuid(text(&prior["operation_id"])?)?;
             check(prior.as_object().is_some_and(|fields| fields.len() == 2))?;
-            semantic(db.query_row("SELECT EXISTS(SELECT 1 FROM memory_service_receipts t JOIN memory_binding_handles h ON h.id=t.binding WHERE t.id=? AND t.actor=? AND t.audit_seq<?)",params![text(&prior["prior_receipt_id"])?,actor,seq],|row|row.get(0))?)?;
+            semantic(operations.insert(text(&prior["operation_id"])?.to_owned()))?;
+            verify_retry(&db, actor, &prior, seq, now)?;
         } else if action.starts_with("MEMORY_") && action != "MEMORY_COMMIT" {
             let data: J = decode(r.get(3)?)?;
             check(action == "MEMORY_DENIED" && data == json!({"decision":"deny"}))?;

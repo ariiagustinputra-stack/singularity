@@ -314,7 +314,7 @@ fn guard(
     if a.consent {
         load(db)?.require_owner(owner.ok_or_else(deny)?)?;
     }
-    let floor:i64=db.query_row("SELECT json_extract(payload,'$.utc_floor') FROM audit_log WHERE action='MEMORY_COMMIT' ORDER BY sequence DESC LIMIT 1",[],|r|r.get(0))?;
+    let floor:i64=db.query_row("SELECT created_at FROM audit_log WHERE action IN ('MEMORY_COMMIT','MEMORY_RETRY') ORDER BY sequence DESC LIMIT 1",[],|r|r.get(0))?;
     check(now >= floor)?;
     let selector = i.body["revision_id"]
         .as_str()

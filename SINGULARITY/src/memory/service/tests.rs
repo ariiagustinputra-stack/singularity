@@ -103,6 +103,93 @@ fn negotiation_rejects_ambiguity_and_downgrade() {
 }
 
 #[test]
+fn archive_revision_requires_one_distinct_closed_selector_shape() {
+    let head = "00000000-0000-4000-8000-000000000902";
+    let old = "00000000-0000-4000-8000-000000000901";
+    let valid = json!({"target":"revision","entry_id":ID,"base_revision_id":head,
+        "revision_id":old,"action":"archive","retry_key":ID});
+    let decode = |v: &Value| dto::decode::<dto::Retention>(&serde_json::to_vec(v).unwrap());
+    let decoded = decode(&valid).unwrap();
+    let dto::Retention::ArchiveRevision(request) = decoded.fields() else {
+        panic!("wrong retention variant");
+    };
+    assert_eq!(request.base_revision_id.value(), head);
+    assert_eq!(request.revision_id.value(), old);
+    for name in valid.as_object().unwrap().keys() {
+        let mut bad = valid.clone();
+        bad.as_object_mut().unwrap().remove(name);
+        assert!(matches!(decode(&bad), Err(Error::InvalidRequest)), "{name}");
+        bad[name] = Value::Null;
+        assert!(matches!(decode(&bad), Err(Error::InvalidRequest)), "{name}");
+    }
+    for (name, value) in [
+        ("revision_id", json!(head)),
+        ("revision_id", json!([old])),
+        ("revision_id", json!("00000000-0000-1000-8000-000000000901")),
+        ("target", json!({"revision":null})),
+        ("action", json!("purge")),
+        ("consent", json!(true)),
+        ("space_id", json!(ID)),
+        ("proposal_id", json!(ID)),
+        ("changed_seq", json!(1)),
+    ] {
+        let mut bad = valid.clone();
+        bad[name] = value;
+        assert!(matches!(decode(&bad), Err(Error::InvalidRequest)), "{name}");
+    }
+    let duplicate = valid
+        .to_string()
+        .replacen('{', &format!(r#"{{"revision_id":"{old}","#), 1);
+    assert!(matches!(
+        dto::decode::<dto::Retention>(duplicate.as_bytes()),
+        Err(Error::InvalidRequest)
+    ));
+    let bytes = serde_json::to_vec(&valid).unwrap();
+    assert!(dto::decode::<dto::Revoke>(&bytes).is_err());
+    assert!(dto::decode::<dto::Retire>(&bytes).is_err());
+}
+
+#[test]
+fn retention_schema_keeps_old_variants_and_one_closed_historical_form() {
+    let schemas: Value =
+        serde_json::from_str(include_str!("../../../api/schemas/memory-v1.json")).unwrap();
+    let defs = &schemas["$defs"];
+    let branches = defs["Retention"]["oneOf"].as_array().unwrap();
+    assert_eq!(branches.len(), 4);
+    for name in ["Shorten", "Archive", "Close", "ArchiveRevision"] {
+        assert!(branches.contains(&json!({"$ref":format!("#/$defs/{name}")})));
+    }
+    let form = &defs["ArchiveRevision"];
+    assert_eq!(form["type"], "object");
+    assert_eq!(form["additionalProperties"], false);
+    let props = &form["properties"];
+    assert_eq!(props["target"], json!({"const":"revision"}));
+    assert_eq!(props["action"], json!({"const":"archive"}));
+    for field in ["entry_id", "base_revision_id", "revision_id", "retry_key"] {
+        assert_eq!(props[field], json!({"$ref":"#/$defs/Id"}));
+    }
+    let required = form["required"].as_array().unwrap();
+    assert_eq!(required.len(), 6);
+    assert_eq!(props.as_object().unwrap().len(), 6);
+    for key in props.as_object().unwrap().keys() {
+        assert!(required.contains(&json!(key)));
+    }
+    let spec: Value =
+        serde_json::from_str(include_str!("../../../api/memory-v1.openapi.yaml")).unwrap();
+    let media =
+        &spec["paths"]["/admin/retention"]["post"]["requestBody"]["content"]["application/json"];
+    assert_eq!(
+        media["schema"]["$ref"],
+        "./schemas/memory-v1.json#/$defs/Retention"
+    );
+    let bytes = serde_json::to_vec(&media["examples"]["archiveRevision"]["value"]).unwrap();
+    assert!(matches!(
+        dto::decode::<dto::Retention>(&bytes).unwrap().fields(),
+        dto::Retention::ArchiveRevision(_)
+    ));
+}
+
+#[test]
 fn shared_examples_match_closed_input_types() {
     let examples: Value =
         serde_json::from_str(include_str!("../../../api/schemas/examples.json")).unwrap();

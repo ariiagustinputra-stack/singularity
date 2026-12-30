@@ -2,6 +2,8 @@
 
 **P1 · K1–K6 APPROVED BY OWNER (Axell)** — ChatGPT memberikan independent technical review PASS pada tingkat desain. Axell secara eksplisit menyetujui K1–K6 sesuai P0 `552836c4b35744304af3e3ffb9443e55604ca5f2` dan mengizinkan implementasi P1 saja. Persetujuan ini tidak mengaktifkan disclosure privat, migrasi, rute, perubahan CI atau tahap P2 dan seterusnya. Hasil runtime C-01–C-07 belum diuji.
 
+**Amendemen P2A.** Axell mengizinkan [ArchiveRevision](SLICE-2C-P2A-CONTRACT-AMENDMENT.md) setelah persetujuan desain teknis independen ChatGPT. Hanya kontrak dan decoder. Layanan, otorisasi aktual dan purge multi-revisi end-to-end belum tersedia.
+
 | Acuan | Nilai yang dikunci untuk review |
 |---|---|
 | [Arsitektur](SLICE-2C-IMPLEMENTATION-PLAN.md) | `1014ac2013b946f9e03c905c500500395b9309b9` |
@@ -159,8 +161,14 @@ ObjectContext::prerequisites hanya memeriksa prasyarat ACL pada metadata teperca
 | grant / withdraw | binding_id, space_id, permission dari enum 2A. Grant menambah entry_id nullable, effect allow/deny dan expires_ms. Withdraw menarik seluruh ALLOW operasi di ruang sesuai 2B. |
 | revoke | Salah satu bentuk bertanda target binding dengan binding_id, entry dengan entry_id dan base_revision_id, atau proposal dengan proposal_id, candidate_revision_id dan proposal_version. |
 | source / evidence | source memakai source_id dan action register/change/withdraw pada proyek terikat. evidence memakai entry_id, revision_id, expected_evidence dan next_evidence, dengan referensi source_id terdaftar. Keputusan Owner Local + Admin terkonfirmasi, tanpa akses isi tersirat. |
-| retention | Target entry dengan entry_id, base_revision_id dan action shorten/archive, atau proposal dengan proposal_id, candidate_revision_id, proposal_version dan action close/purge. shorten wajib expires_ms lebih awal. close hanya untuk calon kedaluwarsa dan memetakan ke Revoked. Purge calon hanya sesudah penutupan yang memenuhi §3. |
+| retention | Target entry dengan entry_id, base_revision_id dan action shorten/archive, atau proposal dengan proposal_id, candidate_revision_id, proposal_version dan action close/purge. shorten wajib expires_ms lebih awal. close hanya untuk calon kedaluwarsa dan memetakan ke Revoked. Purge calon hanya sesudah penutupan yang memenuhi §3. Alternatif ketiga ArchiveRevision di bawah hanya untuk S3. |
 | export-policy | mode deny saja. Tidak ada kemampuan mengirim data. |
+
+**ArchiveRevision (S3).** POST /api/v1/memory/admin/retention atau stdin CLI memory retention --json. Satu objek tertutup wajib {target:"revision", entry_id:ID, base_revision_id:ID, revision_id:ID, action:"archive", retry_key:ID}. Tidak boleh null. Decoder §5 menolak revision_id sama dengan base_revision_id. Server 1.0 lama dapat menolak bentuk ini. Jangan fallback ke archive entri. Tidak ada selector tambahan untuk revoke atau purge.
+
+- Hanya Owner Local, binding aktif, in_scope 2A, Admin eksplisit dan consent §2 baru setiap percobaan termasuk replay. DENY menang. Kedua ID harus sudah diketahui secara sah, tanpa enumerasi atau akses privat Agent. Ikat consent ke intent, binding, ruang, entri, kedua revisi, retry_key terpisah dari digest, epoch, state, changed_seq tepercaya dan keluaran Receipt saja. Konsumsi tetap berlaku saat rollback.
+- Otorisasi ulang sebelum lookup K3, replay sebelum CAS. Digest 1.0/retention mencakup discriminator, kedua ID revisi dan aksi. Hanya mutasi baru memerlukan S1 dan S2 committed. Di bawah lock, CAS kepala yang sama dengan base_revision_id (Archived atau Revoked, efek dan deadline konsisten), tanpa proposal terbuka. CAS pula satu leluhur publik terverifikasi dari entri dan ruang sama pada Superseded dengan changed_seq terikat consent. Tolak bukti ambigu. Jangan memindahkan kepala.
+- Satu efek menjadi Archived, satu slot baru. Ikuti [manifest](SLICE-2C-P2A-SCHEMA-MANIFEST.md) dan [urutan transaksi](SLICE-2C-P2A-CONTRACT-AMENDMENT.md#satu-transaksi-s3) untuk bukti, validator dua arah dan rollback. Hanya Receipt, tanpa isi atau metadata lain. S4 tetap terpisah dengan Delete dan consent baru.
 
 Seluruh field berakhiran _id bertipe ID kecuali null dinyatakan. Untuk operasi CAS target non-head administratif, tidak ada selector publik v1 selain yang tercantum. Tolak operasi yang tidak terwakili. Backup, restore-quarantined dan reconcile hanya CLI Owner offline pada lokasi privat baru melalui Core. Jalur pemeliharaan memakai pemeriksaan sumber/tujuan §1, tanpa retry otomatis atas hasil ambigu. Tidak ada path di respons.
 
@@ -199,6 +207,8 @@ Satu hari = 86400000 ms. Batas eksklusif adalah minimum expiry eksplisit dan rec
 | Handoff | 14 hari | Arsip efektif, keluar dari konteks. |
 | Proposed terbengkalai atau Rejected | 30 hari sejak pencatatan | Tutup akses dan antrekan tinjauan purge. |
 | Backup | 30 hari sejak pembuatan | Tinjau rotasi, catat hasil dan pengecualian. |
+
+**Kedaluwarsa konten dan penutupan.** Pada atau setelah deadline, tutup akses isi termasuk history, search, replay isi dan handoff. Tetap izinkan pemeriksaan administratif tanpa isi untuk menutup kepala dan mengarsipkan leluhur Superseded melalui S3 jika seluruh prasyaratnya sah. Gunakan metadata tepercaya dan status tersimpan, tanpa membaca isi atas nama Owner. Kedaluwarsa konten tidak mengubah status tersimpan menjadi bukti S1/S3, tidak menggeser deadline atau memulihkan akses. Izin, binding, sumber kewenangan, consent dan waktu tepercaya tetap diperiksa pada setiap percobaan. Jangan memakai jalur ini untuk mengabaikan expiry hak, DENY atau persyaratan §2. Uji T−1, T, T+1 dengan dan tanpa Admin aktif, serta visibilitas isi sebelum dan setelah commit/restart.
 
 Tidak ada penghapusan otomatis. Purge menghapus body, judul, kutipan, komentar, bukti privat, calon terkait, indeks dan cursor dalam lingkup target. Tahan turunan hingga ditinjau. Purge calon kalah tidak menghapus kepala. Pertahankan bukti minimum §1. Tidak menjanjikan pemusnahan fisik SSD, WAL atau salinan eksternal.
 

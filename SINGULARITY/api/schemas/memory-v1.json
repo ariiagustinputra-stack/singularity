@@ -334,6 +334,20 @@
       },
       "required": ["target","entry_id","base_revision_id","action","retry_key"]
     },
+    "ArchiveRevision": {
+      "type": "object",
+      "description": "Archive one Superseded ancestor. Core must reject revision_id equal to base_revision_id and verify ancestry and authorization separately.",
+      "additionalProperties": false,
+      "properties": {
+        "target": {"const":"revision"},
+        "entry_id": {"$ref":"#/$defs/Id"},
+        "base_revision_id": {"$ref":"#/$defs/Id"},
+        "revision_id": {"$ref":"#/$defs/Id"},
+        "action": {"const":"archive"},
+        "retry_key": {"$ref":"#/$defs/Id"}
+      },
+      "required": ["target","entry_id","base_revision_id","revision_id","action","retry_key"]
+    },
     "Close": {
       "type": "object",
       "additionalProperties": false,
@@ -347,7 +361,7 @@
       },
       "required": ["target","proposal_id","candidate_revision_id","proposal_version","action","retry_key"]
     },
-    "Retention": {"oneOf":[{"$ref":"#/$defs/Shorten"},{"$ref":"#/$defs/Archive"},{"$ref":"#/$defs/Close"}]},
+    "Retention": {"oneOf":[{"$ref":"#/$defs/Shorten"},{"$ref":"#/$defs/Archive"},{"$ref":"#/$defs/ArchiveRevision"},{"$ref":"#/$defs/Close"}]},
     "ExportPolicy": {
       "type": "object",
       "additionalProperties": false,

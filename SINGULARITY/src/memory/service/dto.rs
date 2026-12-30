@@ -172,6 +172,7 @@ vocab!(OnlyShared: Shared);
 vocab!(OnlyLocal: Local);
 vocab!(OnlyBinding: Binding);
 vocab!(OnlyEntry: Entry);
+vocab!(OnlyRevision: Revision);
 vocab!(OnlyProposal: Proposal);
 vocab!(OnlyShorten: Shorten);
 vocab!(OnlyArchive: Archive);
@@ -460,6 +461,26 @@ pub struct Archive {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ArchiveRevision {
+    pub target: OnlyRevision,
+    pub entry_id: Id,
+    pub base_revision_id: Id,
+    pub revision_id: Id,
+    pub action: OnlyArchive,
+    pub retry_key: Id,
+}
+
+// Wire inequality only. Ancestry, closed head and effect CAS require trusted state.
+fn historical<'de, D: Deserializer<'de>>(d: D) -> Result<ArchiveRevision, D::Error> {
+    let request = ArchiveRevision::deserialize(d)?;
+    if request.revision_id.value() == request.base_revision_id.value() {
+        return Err(serde::de::Error::custom("expected a non-head selector"));
+    }
+    Ok(request)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Close {
     pub target: OnlyProposal,
     pub proposal_id: Id,
@@ -474,6 +495,7 @@ pub struct Close {
 pub enum Retention {
     Shorten(Shorten),
     Archive(Archive),
+    ArchiveRevision(#[serde(deserialize_with = "historical")] ArchiveRevision),
     Close(Close),
 }
 

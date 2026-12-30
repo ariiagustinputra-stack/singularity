@@ -612,6 +612,90 @@
     "schema": "Retention",
     "valid": true,
     "value": {
+      "target": "revision",
+      "entry_id": "00000000-0000-4000-8000-000000000101",
+      "base_revision_id": "00000000-0000-4000-8000-000000000902",
+      "revision_id": "00000000-0000-4000-8000-000000000901",
+      "action": "archive",
+      "retry_key": "00000000-0000-4000-8000-000000000801"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "revision",
+      "entry_id": "00000000-0000-4000-8000-000000000101",
+      "base_revision_id": "00000000-0000-4000-8000-000000000902",
+      "action": "archive",
+      "retry_key": "00000000-0000-4000-8000-000000000801"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "revision",
+      "entry_id": "00000000-0000-4000-8000-000000000101",
+      "base_revision_id": "00000000-0000-4000-8000-000000000902",
+      "revision_id": null,
+      "action": "archive",
+      "retry_key": "00000000-0000-4000-8000-000000000801"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "entry",
+      "entry_id": "00000000-0000-4000-8000-000000000101",
+      "base_revision_id": "00000000-0000-4000-8000-000000000902",
+      "revision_id": "00000000-0000-4000-8000-000000000901",
+      "action": "archive",
+      "retry_key": "00000000-0000-4000-8000-000000000801"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "revision",
+      "entry_id": "00000000-0000-4000-8000-000000000101",
+      "base_revision_id": "00000000-0000-4000-8000-000000000902",
+      "revision_id": "00000000-0000-4000-8000-000000000901",
+      "action": "revoke",
+      "retry_key": "00000000-0000-4000-8000-000000000801"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "revision",
+      "entry_id": "00000000-0000-4000-8000-000000000101",
+      "base_revision_id": "00000000-0000-4000-8000-000000000902",
+      "revision_id": "00000000-0000-4000-8000-000000000901",
+      "action": "archive",
+      "retry_key": "00000000-0000-4000-8000-000000000801",
+      "expires_ms": 123
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": false,
+    "value": {
+      "target": "revision",
+      "entry_id": "00000000-0000-4000-8000-000000000101",
+      "base_revision_id": "00000000-0000-4000-8000-000000000902",
+      "revision_id": "*",
+      "action": "archive",
+      "retry_key": "00000000-0000-4000-8000-000000000801"
+    }
+  },
+  {
+    "schema": "Retention",
+    "valid": true,
+    "value": {
       "target": "entry",
       "entry_id": "00000000-0000-4000-8000-000000000001",
       "base_revision_id": "00000000-0000-4000-8000-000000000001",

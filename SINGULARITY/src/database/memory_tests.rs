@@ -1,4 +1,6 @@
 use super::*;
+#[path = "service_tests.rs"]
+mod memory_service;
 #[path = "reaudit.rs"]
 mod reaudit;
 use crate::authentication::authenticate_token;

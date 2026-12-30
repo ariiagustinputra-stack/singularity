@@ -156,6 +156,7 @@ fn load(db: &Connection) -> Result<Policy<'_>> {
     Ok(p)
 }
 mod integrity;
+pub mod service_store;
 pub(crate) fn validate(db: &Connection) -> Result<()> {
     integrity::validate(db, load(db)?.owner)
 }
@@ -556,6 +557,7 @@ fn apply(p: &mut Policy<'_>, op: Operation) -> Result<(Outcome, String)> {
 pub(crate) fn execute(db: &mut Connection, op: Operation) -> Result<Outcome> {
     check(db.is_autocommit() && !db.is_busy())?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    check(crate::database::memory_schema::version(&tx)? == 2)?;
     verify_state(&tx)?;
     let mut policy = load(&tx)?;
     let token = match &op {

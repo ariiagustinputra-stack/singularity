@@ -264,7 +264,10 @@ pub fn verify_audit_chain(conn: &Connection) -> Result<AuditVerificationReport, 
     })
 }
 
-/// Lists audit entries with bounded pagination (descending or ascending by sequence).
+/// Bounded public projection, ordered by sequence. Resource audit.read is not
+/// permission to inspect memory bindings, object IDs or intent commitments.
+/// Preserve the original chain hashes. Only verify_audit_chain reads the full
+/// records for verification, never recompute a hash from the redacted page.
 pub fn list_audit_entries(
     conn: &Connection,
     after_sequence: Option<i64>,
@@ -275,7 +278,11 @@ pub fn list_audit_entries(
 
     let mut stmt = conn
         .prepare(
-            "SELECT sequence, actor_id, action, payload, prev_hash, hash, created_at
+            "SELECT sequence,
+                    CASE WHEN action GLOB 'MEMORY_*' THEN NULL ELSE actor_id END,
+                    CASE WHEN action GLOB 'MEMORY_*' THEN 'MEMORY_REDACTED' ELSE action END,
+                    CASE WHEN action GLOB 'MEMORY_*' THEN '{\"redacted\":true}' ELSE payload END,
+                    prev_hash, hash, created_at
              FROM audit_log
              WHERE sequence > ?1
              ORDER BY sequence ASC

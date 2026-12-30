@@ -458,10 +458,14 @@
     "/admin/retention": {
       "post": {
         "operationId": "retention",
+        "description": "For target revision, archive exactly one Superseded ancestor of the closed head (base_revision_id). The two revision IDs must differ. Requires Owner Local, scoped Admin, one-time consent and CAS. Content expiry never prevents authorized closure or restores content access. Receipt only. Older 1.0 servers may reject this input. Never downgrade to entry archive.",
         "parameters": [{"$ref":"#/components/parameters/Offers"}],
         "requestBody": {
           "required": true,
-          "content": {"application/json":{"schema":{"$ref":"./schemas/memory-v1.json#/$defs/Retention"}}}
+          "content": {"application/json":{
+            "schema":{"$ref":"./schemas/memory-v1.json#/$defs/Retention"},
+            "examples":{"archiveRevision":{"value":{"target":"revision","entry_id":"00000000-0000-4000-8000-000000000101","base_revision_id":"00000000-0000-4000-8000-000000000902","revision_id":"00000000-0000-4000-8000-000000000901","action":"archive","retry_key":"00000000-0000-4000-8000-000000000801"}}}
+          }}
         },
         "responses": {
           "200": {

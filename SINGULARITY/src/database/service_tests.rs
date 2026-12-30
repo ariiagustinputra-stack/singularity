@@ -339,3 +339,62 @@ async fn v3_crash_upgrade_revoke_and_purge() {
         }
     }
 }
+
+#[tokio::test]
+async fn audit_http_keeps_memory_commitments_internal() {
+    use crate::gateway::{build_router, AppState};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let s = Service::new();
+    let input = s.input();
+    let r = s.send(Route::Propose, &input).await.unwrap();
+    let again = s.send(Route::Propose, &input).await.unwrap();
+    assert_eq!(r.receipt_id, again.receipt_id);
+    let before = s.state();
+    let expected = count(&s.db(), "audit_log WHERE action GLOB 'MEMORY_*'");
+    assert!(expected >= 3);
+    let raw: String = s.db().query_row(
+        "SELECT payload FROM audit_log WHERE action='MEMORY_COMMIT' ORDER BY sequence DESC LIMIT 1",[],
+        |row|row.get(0)).unwrap();
+    assert!(raw.contains(&r.receipt_id) && raw.contains(&s.space));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let state = AppState::new(s.f.c.database_path(), s.w.clone(), &s.f.c);
+    state.mark_ready();
+    let app = build_router(state, s.f.c.max_body_bytes);
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+    socket.write_all(format!(
+        "GET /api/v1/audit?limit=100 HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+        s.f.owner.expose_for_one_time_display()).as_bytes()).await.unwrap();
+    let mut response = String::new();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        socket.read_to_string(&mut response),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(response.starts_with("HTTP/1.1 200 "));
+    let page: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let entries = page["entries"].as_array().unwrap();
+    assert!(entries
+        .iter()
+        .any(|e| e["action"] == "owner.bootstrapped" && e["payload"]["role"] == "OWNER"));
+    assert!(
+        !response.contains(&s.space)
+            && !response.contains(&r.receipt_id)
+            && !response.contains(input["retry_key"].as_str().unwrap()),
+        "private memory evidence in audit response"
+    );
+    let projected = entries
+        .iter()
+        .filter(|e| e["action"] == "MEMORY_REDACTED")
+        .collect::<Vec<_>>();
+    assert_eq!(projected.len() as i64, expected);
+    for e in projected {
+        assert_eq!(e["payload"], json!({"redacted":true}));
+        assert!(e["actor_id"].is_null());
+    }
+    assert_eq!(before, s.state());
+}

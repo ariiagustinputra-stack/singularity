@@ -22,6 +22,10 @@ path = "tests/integration/slice1_acceptance.rs"
 name = "windows_native"
 path = "tests/windows/windows_native.rs"
 
+[[test]]
+name = "memory_service"
+path = "tests/integration/memory_service.rs"
+
 [dependencies]
 axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio"] }
 clap = { version = "4.5", features = ["derive"] }

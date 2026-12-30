@@ -15,9 +15,10 @@ use crate::registry::{
 };
 use crate::resolver::{commit_resolution_in_tx, CommitResolutionInput, CommitResolutionOutcome};
 
-mod memory_schema;
+pub(crate) mod memory_schema;
 #[cfg(test)]
 pub(crate) use memory_schema::crash_at;
+pub use memory_schema::upgrade_service;
 pub use memory_schema::{activate_memory, backup_memory, reconcile_memory, restore_quarantined};
 pub(crate) use memory_schema::{commit_memory, seal, verify_state};
 pub const MIGRATION_0001_VERSION: i64 = 1;
@@ -60,6 +61,7 @@ pub fn configure_writer_connection(conn: &Connection) -> Result<(), DatabaseErro
             "SQLite refused WAL journal mode (got '{mode}')"
         )));
     }
+    conn.pragma_update(None, "recursive_triggers", "ON")?;
     conn.pragma_update(None, "synchronous", "FULL")
         .map_err(|e| DatabaseError(format!("failed to set synchronous=FULL: {e}")))?;
     conn.pragma_update(None, "foreign_keys", "ON")
@@ -196,11 +198,15 @@ fn verify_schema(conn: &Connection) -> Result<(), DatabaseError> {
         .map_err(inspect)?;
     match versions {
         1 => verify_exact_application_tables(conn)?,
-        2 => {
+        2 | 3 => {
             reference
                 .execute_batch(memory_schema::SQL)
                 .map_err(inspect)?;
             memory_schema::verify_version(conn)?;
+            if versions == 3 {
+                reference.execute_batch(memory_schema::V3)?;
+                memory_schema::check_manifest(conn)?;
+            }
         }
         _ => return Err(DatabaseError("unknown migration history".into())),
     }
@@ -747,6 +753,12 @@ pub fn compute_token_hash(raw: &str) -> [u8; 32] {
 
 /// Commands executed sequentially by the dedicated Single Writer Actor thread.
 pub enum WriteCommand {
+    MemoryDenied,
+    Service {
+        op: Box<crate::memory::storage::service_store::Command>,
+        reply:
+            oneshot::Sender<Result<crate::memory::storage::service_store::Receipt, DatabaseError>>,
+    },
     Memory {
         op: Box<crate::memory::storage::Operation>,
         reply: oneshot::Sender<Result<crate::memory::storage::Outcome, DatabaseError>>,
@@ -782,10 +794,34 @@ pub enum WriteCommand {
 #[derive(Clone)]
 pub struct WriterHandle {
     tx: mpsc::Sender<WriteCommand>,
+    pub(crate) session: uuid::Uuid,
     db_path: PathBuf,
 }
 
 impl WriterHandle {
+    // Early rejection can never produce success, even if admission is full.
+    // Enqueue only the constant denial event. No caller metadata crosses here.
+    pub(crate) fn reject_memory(&self) -> DatabaseError {
+        let _ = self.tx.try_send(WriteCommand::MemoryDenied);
+        DatabaseError("memory operation unavailable".into())
+    }
+    pub async fn service(
+        &self,
+        op: crate::memory::storage::service_store::Command,
+    ) -> Result<crate::memory::storage::service_store::Receipt, DatabaseError> {
+        if op.session != self.session {
+            return Err(DatabaseError("memory operation unavailable".into()));
+        }
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .try_send(WriteCommand::Service {
+                op: Box::new(op),
+                reply,
+            })
+            .map_err(|_| DatabaseError("memory writer unavailable".into()))?;
+        rx.await
+            .map_err(|_| DatabaseError("memory writer stopped".into()))?
+    }
     pub fn spawn(
         mut conn: Connection,
         db_path: PathBuf,
@@ -798,6 +834,16 @@ impl WriterHandle {
             .spawn(move || {
                 while let Some(cmd) = rx.blocking_recv() {
                     match cmd {
+                        WriteCommand::MemoryDenied => {
+                            let _ = crate::memory::storage::service_store::record_denial(&mut conn);
+                        }
+                        WriteCommand::Service { op, reply } => {
+                            if !reply.is_closed() {
+                                let _ = reply.send(crate::memory::storage::service_store::execute(
+                                    &mut conn, *op,
+                                ));
+                            }
+                        }
                         WriteCommand::Memory { op, reply } => {
                             let _ = reply.send(crate::memory::storage::execute(&mut conn, *op));
                         }
@@ -837,6 +883,9 @@ impl WriterHandle {
                             reply,
                         } => {
                             let res = (|| {
+                                if action.starts_with("MEMORY_") {
+                                    return Err(DatabaseError("reserved audit action".into()));
+                                }
                                 let now = now_unix_ms();
                                 let tx = conn
                                     .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -859,7 +908,14 @@ impl WriterHandle {
             })
             .map_err(|e| DatabaseError(format!("failed to spawn writer actor thread: {e}")))?;
 
-        Ok((Self { tx, db_path }, join))
+        Ok((
+            Self {
+                tx,
+                db_path,
+                session: uuid::Uuid::new_v4(),
+            },
+            join,
+        ))
     }
 
     pub async fn memory(

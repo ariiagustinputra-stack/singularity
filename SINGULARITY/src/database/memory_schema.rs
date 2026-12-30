@@ -1,5 +1,64 @@
 //! Offline opt-in migration and startup verification. No implicit upgrades.
 use super::*;
+use crate::memory::storage::service_store as v3;
+pub(crate) const V3: &str = include_str!("../../migrations/0003_memory_service.sql");
+fn pinned() -> Result<[u8; 32]> {
+    let h: [u8; 32] = Sha256::digest(V3.as_bytes()).into();
+    require(hex::encode(h) == "4ba7f1e5a7666e0b701d3fc30554ff076e5ea531412c55992c8fa12d713280cb")?;
+    Ok(h)
+}
+pub(super) fn check_manifest(db: &Connection) -> Result<()> {
+    require(db.query_row(
+        "SELECT count(*)=1 FROM schema_migrations WHERE version=3 AND checksum=?1",
+        [pinned()?],
+        |r| r.get(0),
+    )?)
+}
+/// Explicit offline upgrade of a verified, enrolled v2 database. No transport hook.
+pub fn upgrade_service(config: &AppConfig, owner: &SecretToken) -> Result<PathBuf> {
+    let (_lock, mut db) = offline(config)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    require(version(&tx)? == 2)?;
+    inspect(&tx)?;
+    verify_state(&tx)?;
+    let account = authenticate_owner(&tx, owner).map_err(|_| denied())?;
+    let bytes: u64 = tx.query_row(
+        "SELECT page_count * page_size FROM pragma_page_count,pragma_page_size",
+        [],
+        |r| r.get(0),
+    )?;
+    space_available(
+        &config.database_dir(),
+        bytes.saturating_mul(3).saturating_add(8 << 20),
+    )?;
+    let backup = config
+        .database_dir()
+        .join(format!("before-0003-{}.sqlite3", new_uuid_v4()));
+    copy_verified(&open_reader_connection(&config.database_path())?, &backup)?;
+    let mut restored = Connection::open_in_memory()?;
+    require(matches!(
+        Backup::new(&open_reader_connection(&backup)?, &mut restored)?.step(-1)?,
+        StepResult::Done
+    ))?;
+    inspect(&restored)?;
+    for memory in [true, false] {
+        require(fingerprint(&tx, memory)? == fingerprint(&restored, memory)?)?;
+    }
+    let now = now_unix_ms();
+    tx.execute_batch(V3)?;
+    tx.execute(
+        "INSERT INTO schema_migrations VALUES(3,?1,?2)",
+        params![pinned()?, now],
+    )?;
+    v3::transition(&tx, &account.id, now)?;
+    inspect(&tx)?;
+    let head = verify_seal(&tx)?;
+    commit_memory(tx, &head)?;
+    drop(db);
+    open_and_verify_database(&config.database_path())?;
+    Ok(backup)
+}
+
 #[cfg(test)]
 #[path = "memory_tests.rs"]
 mod tests;
@@ -11,7 +70,7 @@ use rusqlite::{
 };
 use std::{fs, io::Write};
 
-pub(super) const SQL: &str = include_str!("../../migrations/0002_memory.sql");
+pub(crate) const SQL: &str = include_str!("../../migrations/0002_memory.sql");
 type Result<T> = std::result::Result<T, DatabaseError>;
 fn denied() -> DatabaseError {
     DatabaseError("memory unavailable: verification or reconciliation required".into())
@@ -48,7 +107,7 @@ pub(super) fn verify_version(db: &Connection) -> Result<()> {
         |r| r.get(0),
     )?)
 }
-fn version(db: &Connection) -> Result<i64> {
+pub(crate) fn version(db: &Connection) -> Result<i64> {
     Ok(
         db.query_row("SELECT max(version) FROM schema_migrations", [], |r| {
             r.get(0)
@@ -96,12 +155,15 @@ fn inspect(db: &Connection) -> Result<AuditVerificationReport> {
     verify_schema(db)?;
     run_foreign_key_check(db)?;
     let report = verify_audit_chain(db).map_err(|_| denied())?;
-    if version(db)? == 2 {
+    if version(db)? >= 2 {
         verify_seal(db)?;
     }
     Ok(report)
 }
 fn verify_seal(db: &Connection) -> Result<String> {
+    if version(db)? == 3 {
+        return v3::verify(db);
+    }
     crate::memory::storage::validate(db)?;
     let (hash, digest, generation): (Vec<u8>, String, i64) = db.query_row(
         "SELECT hash,json_extract(payload,'$.snapshot'),json_extract(payload,'$.generation')
@@ -224,7 +286,7 @@ pub(super) fn preflight(p: &Path) -> Result<()> {
     Ok(())
 }
 pub(super) fn check_startup(db: &Connection) -> Result<()> {
-    if version(db)? == 2 {
+    if version(db)? >= 2 {
         marker(db, &verify_seal(db)?, true)
     } else {
         let p = path(db)?;
@@ -272,6 +334,9 @@ pub(super) fn commit_identity_change(tx: Transaction<'_>, actor: &str, target: &
     if version(&tx)? == 1 {
         tx.commit()?;
         return Ok(());
+    }
+    if version(&tx)? == 3 {
+        return v3::invalidate(tx, actor, target);
     }
     verify_state(&tx)?;
     tx.execute("DELETE FROM memory_bindings WHERE actor=?1", [target])?;
@@ -413,7 +478,7 @@ pub fn backup_memory(config: &AppConfig, owner: &SecretToken, dest: &Path) -> Re
 pub fn restore_quarantined(backup: &Path, dest: &Path) -> Result<()> {
     let src = open_reader_connection(backup)?;
     inspect(&src)?;
-    require(version(&src)? == 2)?;
+    require(matches!(version(&src)?, 2 | 3))?;
     copy_verified(&src, dest)
 }
 /// Require a trusted current source and an ancestor on its audit chain.
@@ -432,7 +497,10 @@ pub fn reconcile_memory(
     verify_state(&tx)?;
     let old = open_reader_connection(quarantine)?;
     let prefix = inspect(&old)?;
-    require(version(&old)? == 2 && !anchor(quarantine).try_exists().map_err(|_| denied())?)?;
+    require(
+        matches!((version(&old)?, version(&tx)?), (2, 2 | 3) | (3, 3))
+            && !anchor(quarantine).try_exists().map_err(|_| denied())?,
+    )?;
     let hash: Vec<u8> = tx.query_row(
         "SELECT hash FROM audit_log WHERE sequence=?1",
         [prefix.entries_checked],

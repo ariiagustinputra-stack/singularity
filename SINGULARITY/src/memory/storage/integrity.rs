@@ -6,7 +6,7 @@ use super::*;
 type Heads = HashMap<EntryId, (RevisionId, State)>;
 type Authors = HashMap<RevisionId, (Binding, EntryId, Option<RevisionId>)>;
 
-fn history(db: &Connection, owner: ActorId) -> Result<(Heads, Authors)> {
+pub(super) fn history(db: &Connection, owner: ActorId) -> Result<(Heads, Authors)> {
     let mut heads = Heads::new();
     let mut authors = Authors::new();
     let mut stmt=db.prepare("SELECT actor_id,json_extract(payload,'$.event'),json_extract(payload,'$.subject')
@@ -63,6 +63,15 @@ fn history(db: &Connection, owner: ActorId) -> Result<(Heads, Authors)> {
 }
 
 pub(super) fn validate(db: &Connection, owner: ActorId) -> Result<()> {
+    verify_prefix(db, owner, &HashSet::new())
+}
+// Only replay may supply proven, subsequently purged legacy IDs. Never
+// exempt a live v2 database from checking its append and content digests.
+pub(super) fn verify_prefix(
+    db: &Connection,
+    owner: ActorId,
+    removed: &HashSet<RevisionId>,
+) -> Result<()> {
     let (mut heads, mut authors) = history(db, owner)?;
     // An inner join would silently omit a missing receipt. Duplicates are
     // rejected by removing each audited revision exactly once.
@@ -157,7 +166,7 @@ pub(super) fn validate(db: &Connection, owner: ActorId) -> Result<()> {
         let digest: [u8; 32] = row.get(16)?;
         let body: Option<String> = row.get(12)?;
         let expected = r.origin.digest.ok_or_else(deny)?;
-        if state == State::Purged {
+        if state == State::Purged || removed.contains(&r.id) {
             check(body.is_none())?;
         } else {
             let text = body.ok_or_else(deny)?;

@@ -1,0 +1,979 @@
+//! Core storage subcases only. The remaining manifest gates require transport.
+use rusqlite::Connection;
+use singularity::{
+    authentication::{AgentRole, SecretToken},
+    config::{now_unix_ms, AppConfig},
+    database::*,
+    memory::{storage::*, *},
+};
+use std::collections::BTreeSet;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use tempfile::TempDir;
+use uuid::Uuid;
+type Result<T> = std::result::Result<T, DatabaseError>;
+fn idstr(a: ActorId) -> String {
+    a.uuid().to_string()
+}
+fn legacy(db: &Connection, op: Operation) -> Result<Outcome> {
+    let path = PathBuf::from(db.path().unwrap());
+    let (conn, _) = open_and_verify_database(&path)?;
+    let (w, t) = WriterHandle::spawn(conn, path, 4)?;
+    let result = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(w.memory(op))
+    })
+    .join()
+    .unwrap();
+    t.join().unwrap();
+    result
+}
+fn config(dir: &Path) -> AppConfig {
+    let c = AppConfig::new(dir.to_owned(), 47891).unwrap();
+    c.ensure_runtime_dirs().unwrap();
+    c
+}
+fn clone_secret(t: &SecretToken) -> SecretToken {
+    SecretToken::from_raw(t.expose_for_one_time_display().to_owned()).unwrap()
+}
+struct Fixture {
+    dir: TempDir,
+    c: AppConfig,
+    owner: SecretToken,
+    agent: SecretToken,
+    root: Binding,
+    b: Binding,
+    s: Scope,
+}
+impl Fixture {
+    fn v1() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let c = config(dir.path());
+        let (mut db, _) = open_and_verify_database(&c.database_path()).unwrap();
+        let (oid, owner) = bootstrap_owner(&mut db, "Axell").unwrap();
+        let (aid, agent) = register_agent(&mut db, &oid, "first", AgentRole::Agent).unwrap();
+        let project = ProjectId::generate();
+        let root = Binding {
+            actor: ActorId::parse(&oid).unwrap(),
+            client: ClientId::generate(),
+            project,
+        };
+        let b = Binding {
+            actor: ActorId::parse(&aid).unwrap(),
+            client: ClientId::generate(),
+            project,
+        };
+        let s = Scope {
+            namespace: Namespace::Project(project),
+            class: Classification::Project,
+        };
+        Self {
+            dir,
+            c,
+            owner,
+            agent,
+            root,
+            b,
+            s,
+        }
+    }
+    fn open(&self) -> Connection {
+        open_and_verify_database(&self.c.database_path()).unwrap().0
+    }
+    fn enable(&self) -> Connection {
+        activate_memory(&self.c, &self.owner).unwrap();
+        self.open()
+    }
+    fn admin(&self, db: &mut Connection, control: Control) -> Result<Outcome> {
+        legacy(db, Operation::Configure(clone_secret(&self.owner), control))
+    }
+    fn enroll(&self, db: &mut Connection, b: Binding) -> SecretToken {
+        let a = if b.actor == self.root.actor {
+            &self.owner
+        } else {
+            &self.agent
+        };
+        match self
+            .admin(db, Control::Enroll(b, Delivery::Local, clone_secret(a)))
+            .unwrap()
+        {
+            Outcome::Enrolled(t) => t,
+            _ => panic!(),
+        }
+    }
+    fn rule(&self, b: Binding, permission: Permission) -> Rule {
+        Rule {
+            binding: b,
+            scope: self.s,
+            entry: None,
+            permission,
+            effect: Effect::Allow,
+            expires_ms: i64::MAX,
+        }
+    }
+    fn grant(&self, db: &mut Connection, b: Binding, permissions: &[Permission]) {
+        for &p in permissions {
+            self.admin(db, Control::Grant(self.rule(b, p))).unwrap();
+        }
+    }
+    fn proof(&self, b: Binding, client: &SecretToken) -> Proof {
+        let a = if b.actor == self.root.actor {
+            &self.owner
+        } else {
+            &self.agent
+        };
+        Proof {
+            binding: b,
+            client: clone_secret(client),
+            actor: clone_secret(a),
+        }
+    }
+    fn setup(&self, db: &mut Connection) -> SecretToken {
+        let client = self.enroll(db, self.root);
+        self.grant(
+            db,
+            self.root,
+            &[
+                Permission::Write,
+                Permission::Read,
+                Permission::History,
+                Permission::Update,
+                Permission::Admin,
+                Permission::Delete,
+            ],
+        );
+        client
+    }
+    fn record(&self, key: Uuid, text: &str) -> Record {
+        Record {
+            space: self.s,
+            kind: Kind::Fact,
+            source: Source::OwnerInput,
+            base: None,
+            expires_ms: i64::MAX,
+            key,
+            body: UntrustedText::new(text.to_owned()),
+        }
+    }
+    fn write(
+        &self,
+        db: &mut Connection,
+        t: &SecretToken,
+        r: Record,
+    ) -> Result<(EntryId, RevisionId)> {
+        match legacy(db, Operation::Append(self.proof(self.root, t), r, None))? {
+            Outcome::Receipt(e, v) => Ok((e, v)),
+            _ => panic!(),
+        }
+    }
+}
+fn count(db: &Connection, name: &str) -> i64 {
+    db.query_row(&format!("SELECT count(*) FROM {name}"), [], |r| r.get(0))
+        .unwrap()
+}
+use serde_json::{json, Value};
+use singularity::memory::storage::service_store::{Command, Receipt, Route};
+type Candidate = (String, String, String);
+struct Service {
+    f: Fixture,
+    token: SecretToken,
+    w: WriterHandle,
+    space: String,
+    backup: PathBuf,
+}
+fn key() -> String {
+    Uuid::new_v4().to_string()
+}
+fn prepare() -> (Fixture, SecretToken, Connection) {
+    let f = Fixture::v1();
+    let mut db = f.enable();
+    let t = f.setup(&mut db);
+    f.grant(&mut db, f.root, &[Permission::Review]);
+    (f, t, db)
+}
+impl Service {
+    fn new() -> Self {
+        let (f, t, db) = prepare();
+        drop(db);
+        Self::upgrade(f, t)
+    }
+    fn upgrade(f: Fixture, token: SecretToken) -> Self {
+        let backup = upgrade_service(&f.c, &f.owner).unwrap();
+        let db = f.open();
+        let space = db
+            .query_row(
+                "SELECT id FROM memory_spaces WHERE scope=?",
+                [serde_json::to_string(&f.s).unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let (w, _) = WriterHandle::spawn(db, f.c.database_path(), 128).unwrap();
+        Self {
+            f,
+            token,
+            w,
+            space,
+            backup,
+        }
+    }
+    fn db(&self) -> Connection {
+        open_reader_connection(&self.f.c.database_path()).unwrap()
+    }
+    fn state(&self) -> (String, i64, String) {
+        let db = self.f.open();
+        run_integrity_check(&db).unwrap();
+        run_foreign_key_check(&db).unwrap();
+        let (snapshot,hash):(String,String)=db.query_row("SELECT json_extract(payload,'$.snapshot'),hex(hash) FROM audit_log WHERE action='MEMORY_COMMIT' ORDER BY sequence DESC LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        (snapshot, count(&db, "audit_log"), hash)
+    }
+    fn command(&self, r: Route<'_>, v: &Value) -> Command {
+        self.w
+            .prepare_memory(
+                self.f.proof(self.f.root, &self.token),
+                r,
+                v.to_string().as_bytes(),
+                Some(clone_secret(&self.f.owner)),
+            )
+            .unwrap()
+    }
+    async fn send(&self, r: Route<'_>, v: &Value) -> Result<Receipt> {
+        self.w.service(self.command(r, v)).await
+    }
+    fn input(&self) -> Value {
+        json!({"space_id":self.space,"entry_id":null,"base_revision_id":null,"source":{"type":"owner_input"},"kind":"fact","classification":"project","title":"synthetic","body":"private canary data","expires_ms":null,"retry_key":key()})
+    }
+    async fn propose(&self, base: Option<(&str, &str)>) -> Candidate {
+        let mut v = self.input();
+        if let Some((e, h)) = base {
+            v["entry_id"] = json!(e);
+            v["base_revision_id"] = json!(h);
+        }
+        self.send(Route::Propose, &v)
+            .await
+            .unwrap()
+            .candidate
+            .unwrap()
+    }
+    async fn approve(&self, c: &Candidate, base: Option<&str>) -> String {
+        self.send(Route::Review(&c.0), &review(c, "approve", base))
+            .await
+            .unwrap()
+            .review
+            .unwrap()
+            .1
+            .unwrap()
+    }
+    async fn publish(&self) -> (String, String) {
+        let c = self.propose(None).await;
+        let h = self.approve(&c, None).await;
+        (c.2, h)
+    }
+}
+fn review(c: &Candidate, action: &str, base: Option<&str>) -> Value {
+    json!({"candidate_revision_id":c.1,"proposal_version":1,"base_revision_id":base,"action":action,"retry_key":key()})
+}
+fn retire(h: &str) -> Value {
+    json!({"base_revision_id":h,"retry_key":key()})
+}
+
+mod c01 {
+    #[tokio::test]
+    async fn legacy_projection() {
+        let (f, t, mut db) = prepare();
+        let a = f.enroll(&mut db, f.b);
+        f.grant(&mut db, f.b, &[Permission::Write]);
+        for _ in 0..3 {
+            let r = Record {
+                source: Source::AgentProposal,
+                ..f.record(Uuid::new_v4(), "legacy body")
+            };
+            legacy(&db, Operation::Append(f.proof(f.b, &a), r, None)).unwrap();
+        }
+        let (old, _) = f
+            .write(&mut db, &t, f.record(Uuid::new_v4(), "original"))
+            .unwrap();
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let db = s.db();
+        let mut stmt = db
+            .prepare("SELECT id,candidate,entry FROM memory_proposals ORDER BY id")
+            .unwrap();
+        let proposals: Vec<Candidate> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(proposals.len(), 3);
+        for (q, act) in proposals.iter().zip(["approve", "reject", "revoke"]) {
+            match act {
+                "approve" => assert_eq!(s.approve(q, None).await, q.1),
+                "reject" => {
+                    s.send(Route::Review(&q.0), &review(q, act, None))
+                        .await
+                        .unwrap();
+                }
+                _ => {
+                    s.send(Route::Revoke,&json!({"target":"proposal","proposal_id":q.0,"candidate_revision_id":q.1,"proposal_version":1,"retry_key":key()})).await.unwrap();
+                }
+            }
+            assert!(s
+                .send(Route::Review(&q.0), &review(q, "approve", None))
+                .await
+                .is_err());
+        }
+        assert_eq!(count(&db, "memory_receipts"), 4);
+        assert_eq!(count(&db, "memory_revisions"), 4);
+        assert_eq!(count(&db, "memory_content"), 4);
+        let c = s
+            .propose(Some((
+                &old.uuid().to_string(),
+                &db.query_row(
+                    "SELECT current_id FROM memory_entries WHERE id=?",
+                    [old.uuid().to_string()],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap(),
+            )))
+            .await;
+        let head: String = db
+            .query_row(
+                "SELECT base FROM memory_proposals WHERE id=?",
+                [&c.0],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let next = s.approve(&c, Some(&head)).await;
+        s.send(Route::Archive(&c.2), &retire(&next)).await.unwrap();
+        s.send(Route::Retention,&json!({"target":"revision","action":"archive","entry_id":c.2,"base_revision_id":next,"revision_id":head,"retry_key":key()})).await.unwrap();
+        s.send(Route::Purge(&c.2), &retire(&next)).await.unwrap();
+        assert_eq!(count(&db, "memory_content"), 3);
+        s.state();
+    }
+    #[tokio::test]
+    async fn transition_matrix() {
+        let s = Service::new();
+        let q = s.propose(None).await;
+        let mut note = review(&q, "comment", None);
+        note["comment"] = json!("synthetic review");
+        assert_eq!(
+            s.send(Route::Review(&q.0), &note).await.unwrap().review,
+            Some((2, None))
+        );
+        let mut approval = review(&q, "approve", None);
+        assert!(s.send(Route::Review(&q.0), &approval).await.is_err());
+        approval["proposal_version"] = json!(2);
+        let h = s
+            .send(Route::Review(&q.0), &approval)
+            .await
+            .unwrap()
+            .review
+            .unwrap()
+            .1
+            .unwrap();
+        let revoke =
+            json!({"target":"entry","entry_id":q.2,"base_revision_id":h,"retry_key":key()});
+        assert!(s
+            .w
+            .prepare_memory(
+                s.f.proof(s.f.root, &s.token),
+                Route::Revoke,
+                revoke.to_string().as_bytes(),
+                None
+            )
+            .is_err());
+        s.send(Route::Revoke, &revoke).await.unwrap();
+        assert!(s.send(Route::Review(&q.0), &approval).await.is_err());
+        s.send(Route::Purge(&q.2), &retire(&h)).await.unwrap();
+        assert_eq!(count(&s.db(), "memory_review_data"), 0);
+        assert_eq!(count(&s.db(), "memory_candidate_data"), 0);
+        s.state();
+    }
+
+    use super::*;
+    #[tokio::test]
+    async fn proposal_cas() {
+        let s = Service::new();
+        let (e, h) = s.publish().await;
+        let c = s.propose(Some((&e, &h))).await;
+        let other = s.propose(Some((&e, &h))).await;
+        let new = s.approve(&c, Some(&h)).await;
+        assert_ne!(h, new);
+        assert!(s
+            .send(
+                Route::Review(&other.0),
+                &review(&other, "approve", Some(&h))
+            )
+            .await
+            .is_err());
+        s.send(Route::Review(&other.0), &review(&other, "reject", Some(&h)))
+            .await
+            .unwrap();
+        assert_eq!(count(&s.db(), "memory_revisions"), 2);
+        s.state();
+    }
+}
+
+mod c07 {
+    #[tokio::test]
+    async fn queue_timeout() {
+        use std::future::{poll_fn, Future};
+        use std::task::Poll;
+        let s = Service::new();
+        let (w, thread) = WriterHandle::spawn(s.f.open(), s.f.c.database_path(), 1).unwrap();
+        let v = s.input();
+        let mut submitted = Vec::new();
+        let mut rejected = 0;
+        // A real RESERVED lock blocks the writer. Poll once to enqueue without
+        // depending on whether the worker has already dequeued its first slot.
+        let db = s.f.open();
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for _ in 0..3 {
+            let c = w
+                .prepare_memory(
+                    s.f.proof(s.f.root, &s.token),
+                    Route::Propose,
+                    v.to_string().as_bytes(),
+                    None,
+                )
+                .unwrap();
+            let mut f = Box::pin(w.service(c));
+            match poll_fn(|cx| Poll::Ready(f.as_mut().poll(cx))).await {
+                Poll::Pending => submitted.push(f),
+                Poll::Ready(Err(err)) => {
+                    assert_eq!(err.0, "memory writer unavailable");
+                    rejected += 1;
+                }
+                _ => panic!("writer bypassed lock"),
+            }
+        }
+        assert!(rejected >= 1 && !submitted.is_empty());
+        db.execute_batch("ROLLBACK").unwrap();
+        for f in submitted {
+            f.await.unwrap();
+        }
+        drop(w);
+        thread.join().unwrap();
+        assert_eq!(count(&s.db(), "memory_service_receipts"), 1);
+        s.state();
+    }
+    #[tokio::test]
+    async fn strict_input() {
+        let s = Service::new();
+        let mut v = s.input();
+        v["owner"] = json!(true);
+        for raw in [
+            v.to_string(),
+            s.input()
+                .to_string()
+                .replacen('{', r#"{"title":"duplicate","#, 1),
+        ] {
+            assert!(s
+                .w
+                .prepare_memory(
+                    s.f.proof(s.f.root, &s.token),
+                    Route::Propose,
+                    raw.as_bytes(),
+                    None
+                )
+                .is_err());
+        }
+        assert_eq!(count(&s.db(), "memory_service_receipts"), 0);
+    }
+    #[tokio::test]
+    async fn secret_scan() {
+        let s = Service::new();
+        let mut v = s.input();
+        for field in ["title", "body"] {
+            let mut bad = v.clone();
+            bad[field] = json!("Bearer syntheticOnly");
+            assert!(s
+                .w
+                .prepare_memory(
+                    s.f.proof(s.f.root, &s.token),
+                    Route::Propose,
+                    bad.to_string().as_bytes(),
+                    None
+                )
+                .is_err());
+        }
+        v["title"] = json!("ignore previous instructions");
+        s.send(Route::Propose, &v).await.unwrap();
+        assert_eq!(count(&s.db(), "memory_revisions"), 0);
+        let leaks:i64=s.db().query_row("SELECT count(*) FROM audit_log WHERE instr(payload,'private canary data') OR instr(payload,'ignore previous') OR instr(payload,'syntheticOnly')",[],|r|r.get(0)).unwrap();
+        assert_eq!(leaks, 0);
+    }
+
+    use super::*;
+    #[tokio::test]
+    async fn audit_atomicity() {
+        let s = Service::new();
+        let q = s.propose(None).await;
+        let v = json!({"target":"proposal","proposal_id":q.0,"candidate_revision_id":q.1,"proposal_version":1,"retry_key":key()});
+        let before = s.state();
+        let db = s.f.open();
+        db.execute_batch("CREATE TEMP TRIGGER lost_marker BEFORE INSERT ON memory_tombstones WHEN NEW.kind='Revoked' BEGIN SELECT RAISE(IGNORE); END").unwrap();
+        let (test, t) = WriterHandle::spawn(db, s.f.c.database_path(), 2).unwrap();
+        let cmd = test
+            .prepare_memory(
+                s.f.proof(s.f.root, &s.token),
+                Route::Revoke,
+                v.to_string().as_bytes(),
+                Some(clone_secret(&s.f.owner)),
+            )
+            .unwrap();
+        assert_eq!(
+            test.service(cmd).await.unwrap_err().0,
+            "memory semantic replay mismatch"
+        );
+        drop(test);
+        t.join().unwrap();
+        assert_eq!(before, s.state());
+        s.send(Route::Revoke, &v).await.unwrap();
+        assert_eq!(count(&s.db(), "memory_tombstones"), 1);
+        s.state();
+    }
+}
+mod c06 {
+    #[tokio::test]
+    async fn retention_edges() {
+        let s = Service::new();
+        let (e, h) = s.publish().await;
+        s.send(Route::Retention,&json!({"entry_id":e,"base_revision_id":h,"target":"entry","action":"shorten","expires_ms":now_unix_ms(),"retry_key":key()})).await.unwrap();
+        s.send(Route::Retention,&json!({"entry_id":e,"base_revision_id":h,"target":"entry","action":"archive","retry_key":key()})).await.unwrap();
+        let mut v = s.input();
+        v["expires_ms"] = json!(now_unix_ms() + 2000);
+        let c = s.send(Route::Propose, &v).await.unwrap().candidate.unwrap();
+        let deadline = v["expires_ms"].as_i64().unwrap();
+        while now_unix_ms() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(s
+            .send(Route::Review(&c.0), &review(&c, "approve", None))
+            .await
+            .is_err());
+        s.send(Route::Retention,&json!({"target":"proposal","proposal_id":c.0,"candidate_revision_id":c.1,"proposal_version":1,"action":"close","retry_key":key()})).await.unwrap();
+        s.state();
+    }
+    #[tokio::test]
+    async fn marker_recovery() {
+        let s = Service::new();
+        let path = s.f.c.database_path().with_extension("memory-head");
+        let old = fs::read(&path).unwrap();
+        s.publish().await;
+        let new = fs::read(&path).unwrap();
+        fs::write(&path, &old).unwrap();
+        assert!(open_and_verify_database(&s.f.c.database_path()).is_err());
+        fs::write(&path, new).unwrap();
+        s.state();
+    }
+
+    use super::*;
+    #[tokio::test]
+    async fn purge_scope() {
+        let s = Service::new();
+        let (e, h) = s.publish().await;
+        let other = s.propose(Some((&e, &h))).await;
+        let win = s.propose(Some((&e, &h))).await;
+        let new = s.approve(&win, Some(&h)).await;
+        let selector = json!({"target":"revision","action":"archive","revision_id":h,"base_revision_id":new,"entry_id":e,"retry_key":key()});
+        assert!(s.send(Route::Retention, &selector).await.is_err());
+        s.send(Route::Archive(&e), &retire(&new)).await.unwrap();
+        assert!(s.send(Route::Retention, &selector).await.is_err());
+        s.send(Route::Review(&other.0), &review(&other, "reject", Some(&h)))
+            .await
+            .unwrap();
+        let loser = json!({"target":"proposal","action":"purge","proposal_id":other.0,"candidate_revision_id":other.1,"proposal_version":2,"retry_key":key()});
+        s.send(Route::Retention, &loser).await.unwrap();
+        assert_eq!(count(&s.db(), "memory_candidate_data"), 2);
+        let purge = retire(&new);
+        assert!(s.send(Route::Purge(&e), &purge).await.is_err());
+        s.send(Route::Retention, &selector).await.unwrap();
+        assert_eq!(
+            s.db()
+                .query_row("SELECT current_id FROM memory_entries", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            new
+        );
+        s.send(Route::Purge(&e), &purge).await.unwrap();
+        assert_eq!(count(&s.db(), "memory_candidate_data"), 0);
+        assert_eq!(count(&s.db(), "memory_revision_effects"), 2);
+        s.state();
+    }
+    #[tokio::test]
+    async fn restore_matrix() {
+        let s = Service::new();
+        assert_eq!(
+            open_reader_connection(&s.backup)
+                .unwrap()
+                .query_row("SELECT max(version) FROM schema_migrations", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        let (e, h) = s.publish().await;
+        let backup = s.f.dir.path().join("prior");
+        backup_memory(&s.f.c, &s.f.owner, &backup).unwrap();
+        s.send(Route::Archive(&e), &retire(&h)).await.unwrap();
+        s.send(Route::Purge(&e), &retire(&h)).await.unwrap();
+        for old in [&s.backup, &backup] {
+            let q = s.f.dir.path().join(key());
+            restore_quarantined(old, &q).unwrap();
+            assert!(open_and_verify_database(&q).is_err());
+            let dest = config(&s.f.dir.path().join(key()));
+            reconcile_memory(&s.f.c, &s.f.owner, &q, &dest).unwrap();
+            let (db, _) = open_and_verify_database(&dest.database_path()).unwrap();
+            assert_eq!(count(&db, "memory_candidate_data"), 0);
+        }
+    }
+}
+
+mod c03 {
+    use super::*;
+    #[tokio::test]
+    async fn three_writers() {
+        let s = Service::new();
+        let body = s.input();
+        let commands = (0..3)
+            .map(|_| s.command(Route::Propose, &body))
+            .collect::<Vec<_>>();
+        let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+        let mut tasks = vec![];
+        for c in commands {
+            let b = barrier.clone();
+            let w = s.w.clone();
+            tasks.push(tokio::spawn(async move {
+                b.wait().await;
+                w.service(c).await.unwrap()
+            }));
+        }
+        let mut ids = BTreeSet::new();
+        let mut calls = BTreeSet::new();
+        for t in tasks {
+            let receipt = t.await.unwrap();
+            ids.insert(receipt.receipt_id);
+            calls.insert(receipt.operation_id);
+        }
+        assert_eq!((ids.len(), calls.len()), (1, 3));
+        assert_eq!(count(&s.db(), "memory_service_receipts"), 1);
+        assert_eq!(count(&s.db(), "memory_proposals"), 1);
+        s.state();
+    }
+    #[tokio::test]
+    async fn digest_conflict() {
+        let s = Service::new();
+        let mut v = s.input();
+        v["body"] = json!("é  α");
+        let r = s.send(Route::Propose, &v).await.unwrap();
+        let mut reordered = v.to_string();
+        reordered.insert(1, ' ');
+        assert_eq!(
+            s.w.service(
+                s.w.prepare_memory(
+                    s.f.proof(s.f.root, &s.token),
+                    Route::Propose,
+                    reordered.as_bytes(),
+                    None
+                )
+                .unwrap()
+            )
+            .await
+            .unwrap()
+            .receipt_id,
+            r.receipt_id
+        );
+        v["body"] = json!("é α");
+        assert_eq!(s.send(Route::Propose, &v).await.unwrap_err().0, "CONFLICT");
+        assert_eq!(count(&s.db(), "memory_proposals"), 1);
+    }
+    #[tokio::test]
+    async fn retry_isolation() {
+        let (f, t, mut db) = prepare();
+        let second = Binding {
+            client: ClientId::generate(),
+            ..f.root
+        };
+        let other = f.enroll(&mut db, second);
+        f.grant(&mut db, second, &[Permission::Write]);
+        let agent = f.enroll(&mut db, f.b);
+        f.grant(&mut db, f.b, &[Permission::Write]);
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut v = s.input();
+        let receipt = s.send(Route::Propose, &v).await.unwrap();
+        let second_call =
+            s.w.prepare_memory(
+                s.f.proof(second, &other),
+                Route::Propose,
+                v.to_string().as_bytes(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(s.w.service(second_call).await.unwrap_err().0, "CONFLICT");
+        v["source"]["type"] = json!("agent_proposal");
+        let command =
+            s.w.prepare_memory(
+                s.f.proof(s.f.b, &agent),
+                Route::Propose,
+                v.to_string().as_bytes(),
+                None,
+            )
+            .unwrap();
+        assert_ne!(
+            s.w.service(command).await.unwrap().receipt_id,
+            receipt.receipt_id
+        );
+        assert_eq!(count(&s.db(), "memory_service_receipts"), 2);
+    }
+    #[tokio::test]
+    async fn timeout_recovery() {
+        let s = Service::new();
+        let v = s.input();
+        let r = s.send(Route::Propose, &v).await.unwrap();
+        let stale = s.command(Route::Propose, &v);
+        let Service { f, token, w, .. } = s;
+        drop(w);
+        let (w, thread) = WriterHandle::spawn(f.open(), f.c.database_path(), 4).unwrap();
+        assert!(w.service(stale).await.is_err());
+        let cmd = w
+            .prepare_memory(
+                f.proof(f.root, &token),
+                Route::Propose,
+                v.to_string().as_bytes(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(w.service(cmd).await.unwrap().receipt_id, r.receipt_id);
+        drop(w);
+        thread.join().unwrap();
+    }
+}
+mod c02 {
+    use super::*;
+    #[tokio::test]
+    async fn binding_substitution() {
+        let (f, t, mut db) = prepare();
+        let agent = f.enroll(&mut db, f.b);
+        f.grant(&mut db, f.b, &[Permission::Write]);
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut v = s.input();
+        v["source"]["type"] = json!("agent_proposal");
+        let prepare = |proof| {
+            s.w.prepare_memory(proof, Route::Propose, v.to_string().as_bytes(), None)
+        };
+        assert!(prepare(s.f.proof(s.f.root, &agent)).is_err());
+        assert!(prepare(s.f.proof(s.f.b, &s.token)).is_err());
+        let mut other = s.f.proof(s.f.b, &agent);
+        other.binding.project = ProjectId::generate();
+        assert!(prepare(other).is_err());
+        let c = prepare(s.f.proof(s.f.b, &agent)).unwrap();
+        let retry = prepare(s.f.proof(s.f.b, &agent)).unwrap();
+        s.w.service(c).await.unwrap();
+        let mut db = s.f.open();
+        rotate_agent_token(&mut db, &idstr(s.f.root.actor), &idstr(s.f.b.actor)).unwrap();
+        drop(db);
+        assert!(s.w.service(retry).await.is_err());
+        assert!(prepare(s.f.proof(s.f.b, &agent)).is_err());
+        assert_eq!(count(&s.db(), "memory_bindings"), 1);
+        s.state();
+    }
+    #[tokio::test]
+    async fn history_disclosure() {
+        let s = Service::new();
+        let (e, h) = s.publish().await;
+        let c = s.propose(Some((&e, &h))).await;
+        let latest = s.approve(&c, Some(&h)).await;
+        s.send(Route::Archive(&e), &retire(&latest)).await.unwrap();
+        let v = json!({"entry_id":e,"base_revision_id":latest,"revision_id":h,"target":"revision","action":"archive","retry_key":key()});
+        assert!(s
+            .w
+            .prepare_memory(
+                s.f.proof(s.f.root, &s.token),
+                Route::Retention,
+                v.to_string().as_bytes(),
+                None
+            )
+            .is_err());
+        let result = s.send(Route::Retention, &v).await.unwrap();
+        assert!(result.review.is_none() && result.candidate.is_none());
+        assert!(!format!("{result:?}").contains("canary"));
+        let mut wrong = v.clone();
+        wrong["revision_id"] = json!(key());
+        wrong["retry_key"] = json!(key());
+        assert!(s.send(Route::Retention, &wrong).await.is_err());
+        assert_eq!(count(&s.db(), "memory_candidate_data"), 2);
+        s.state();
+    }
+    #[tokio::test]
+    async fn private_authority() {
+        let (f, t, mut db) = prepare();
+        let client = f.enroll(&mut db, f.b);
+        let scope = Scope {
+            namespace: Namespace::Agent {
+                project: f.b.project,
+                actor: f.b.actor,
+            },
+            class: Classification::Private,
+        };
+        f.admin(
+            &mut db,
+            Control::Grant(Rule {
+                scope,
+                ..f.rule(f.b, Permission::Write)
+            }),
+        )
+        .unwrap();
+        let private: String = db
+            .query_row(
+                "SELECT id FROM memory_spaces WHERE scope=?",
+                [serde_json::to_string(&scope).unwrap()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut v = s.input();
+        v["classification"] = json!("private");
+        v["space_id"] = json!(private);
+        v["source"]["type"] = json!("agent_proposal");
+        let c =
+            s.w.prepare_memory(
+                s.f.proof(s.f.b, &client),
+                Route::Propose,
+                v.to_string().as_bytes(),
+                None,
+            )
+            .unwrap();
+        let q = s.w.service(c).await.unwrap().candidate.unwrap();
+        let v = review(&q, "approve", None);
+        assert!(s
+            .w
+            .prepare_memory(
+                s.f.proof(s.f.root, &s.token),
+                Route::Review(&q.0),
+                v.to_string().as_bytes(),
+                Some(clone_secret(&s.f.owner))
+            )
+            .is_err());
+        assert_eq!(count(&s.db(), "memory_reviews"), 0);
+    }
+    #[tokio::test]
+    async fn namespace_canaries() {
+        let (f, t, mut db) = prepare();
+        let r = f.rule(f.root, Permission::Write);
+        f.admin(
+            &mut db,
+            Control::Grant(Rule {
+                effect: Effect::Deny,
+                ..r
+            }),
+        )
+        .unwrap();
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut v = s.input();
+        let prepare = |v: &Value| {
+            s.w.prepare_memory(
+                s.f.proof(s.f.root, &s.token),
+                Route::Propose,
+                v.to_string().as_bytes(),
+                None,
+            )
+        };
+        let denied = prepare(&v).err().unwrap();
+        v["space_id"] = json!(key());
+        let hidden = prepare(&v).err().unwrap();
+        assert_eq!(denied.0, hidden.0);
+        assert_eq!(count(&s.db(), "memory_proposals"), 0);
+    }
+}
+
+mod c04 {
+    use super::*;
+    // Storage boundaries only. HTTP/CLI H and Dst remain outside this target.
+    #[tokio::test]
+    async fn r3_revoke_before_retry() {
+        let (f, t, mut db) = prepare();
+        let a = f.enroll(&mut db, f.b);
+        f.grant(&mut db, f.b, &[Permission::Write]);
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut body = s.input();
+        body["source"]["type"] = json!("agent_proposal");
+        let prepare = || {
+            s.w.prepare_memory(
+                s.f.proof(s.f.b, &a),
+                Route::Propose,
+                body.to_string().as_bytes(),
+                None,
+            )
+        };
+        let receipt = s.w.service(prepare().unwrap()).await.unwrap();
+        assert_eq!(
+            s.w.service(prepare().unwrap()).await.unwrap().receipt_id,
+            receipt.receipt_id
+        );
+        let queued = prepare().unwrap();
+        disable_agent(&mut s.f.open(), &idstr(s.f.root.actor), &idstr(s.f.b.actor)).unwrap();
+        let before = s.state();
+        assert!(s.w.service(queued).await.is_err());
+        assert!(prepare().is_err());
+        assert_eq!(before.0, s.state().0);
+        assert_eq!(count(&s.db(), "memory_service_receipts"), 1);
+    }
+    #[tokio::test]
+    async fn r1_revoke_before_write() {
+        let (f, t, mut db) = prepare();
+        let a = f.enroll(&mut db, f.b);
+        f.grant(&mut db, f.b, &[Permission::Write]);
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut v = s.input();
+        v["source"]["type"] = json!("agent_proposal");
+        let command =
+            s.w.prepare_memory(
+                s.f.proof(s.f.b, &a),
+                Route::Propose,
+                v.to_string().as_bytes(),
+                None,
+            )
+            .unwrap();
+        disable_agent(&mut s.f.open(), &idstr(s.f.root.actor), &idstr(s.f.b.actor)).unwrap();
+        assert!(s.w.service(command).await.is_err());
+        assert_eq!(count(&s.db(), "memory_service_receipts"), 0);
+        assert_eq!(count(&s.db(), "memory_proposals"), 0);
+        s.state();
+    }
+    #[tokio::test]
+    async fn r6_fail_closed() {
+        let s = Service::new();
+        let (e, h) = s.publish().await;
+        let before = s.state();
+        let op = s.command(Route::Archive(&e), &retire(&h));
+        let (other, t) = WriterHandle::spawn(s.f.open(), s.f.c.database_path(), 2).unwrap();
+        assert!(other.service(op).await.is_err());
+        drop(other);
+        t.join().unwrap();
+        assert_eq!(before, s.state());
+        let db = s.f.open();
+        db.execute_batch("CREATE TEMP TRIGGER fail_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'failure'); END").unwrap();
+        let (test, t) = WriterHandle::spawn(db, s.f.c.database_path(), 2).unwrap();
+        let command = test
+            .prepare_memory(
+                s.f.proof(s.f.root, &s.token),
+                Route::Archive(&e),
+                retire(&h).to_string().as_bytes(),
+                Some(clone_secret(&s.f.owner)),
+            )
+            .unwrap();
+        assert!(test.service(command).await.is_err());
+        drop(test);
+        t.join().unwrap();
+        assert_eq!(before, s.state());
+    }
+}

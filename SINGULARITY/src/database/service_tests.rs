@@ -541,3 +541,166 @@ async fn denial_floor_survives_restart_and_blocks_earlier_retry() {
         )
         .is_err());
 }
+
+#[tokio::test]
+async fn confirmation_is_separate_session_bound_and_rechecks_effect() {
+    let s = Service::new();
+    let (entry, head) = s.publish().await;
+    let intent = retire(&head).to_string();
+    let issue = || {
+        s.w.challenge_memory(
+            s.f.proof(s.f.root, &s.token),
+            Route::Archive(&entry),
+            intent.as_bytes(),
+        )
+        .unwrap()
+    };
+    let confirm = |challenge| s.w.confirm_memory(challenge, clone_secret(&s.f.owner));
+    assert!(s
+        .w
+        .challenge_memory(
+            s.f.proof(s.f.root, &s.token),
+            Route::Propose,
+            s.input().to_string().as_bytes()
+        )
+        .is_err());
+    assert!(s
+        .w
+        .confirm_memory(issue(), clone_secret(&s.f.agent))
+        .is_err());
+    let (other, thread) = WriterHandle::spawn(s.f.open(), s.f.c.database_path(), 1).unwrap();
+    assert!(other
+        .confirm_memory(issue(), clone_secret(&s.f.owner))
+        .is_err());
+    drop(other);
+    thread.join().unwrap();
+    let stale = issue();
+    let pending = s.w.submit_memory(confirm(issue()).unwrap()).unwrap();
+    let response = pending.receive().await.unwrap();
+    let accepted: Value = serde_json::from_slice(&response.json).unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(accepted["data"].as_object().unwrap().len(), 1);
+    assert!(accepted["data"]["receipt_id"].is_string());
+    assert!(confirm(stale).is_err());
+    assert!(s
+        .w
+        .prepare_memory(
+            s.f.proof(s.f.root, &s.token),
+            Route::Archive(&entry),
+            intent.as_bytes(),
+            None
+        )
+        .is_err());
+    let retry =
+        s.w.submit_memory(confirm(issue()).unwrap())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    let replayed: Value = serde_json::from_slice(&retry.json).unwrap();
+    assert_eq!(accepted["data"], replayed["data"]);
+    assert_ne!(accepted["operation_id"], replayed["operation_id"]);
+    assert_eq!(count(&s.db(), "memory_service_receipts"), 3);
+    s.state();
+}
+
+#[tokio::test]
+async fn bounded_preparation_and_disconnect_before_writer_turn() {
+    let s = Service::new();
+    let v = s.input();
+    let prepare = || {
+        s.w.clone().prepare_memory(
+            s.f.proof(s.f.root, &s.token),
+            Route::Propose,
+            v.to_string().as_bytes(),
+            None,
+        )
+    };
+    let held: Vec<_> = (0..32).map(|_| prepare().unwrap()).collect();
+    assert_eq!(prepare().err().unwrap().0, "memory admission full");
+    drop(held);
+    let blocked = prepare().unwrap();
+    let db = s.f.open();
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let cancelled = s.w.submit_memory(blocked).unwrap();
+    drop(cancelled);
+    db.execute_batch("ROLLBACK").unwrap();
+    drop(db);
+    // A second operation is a FIFO barrier. Only this proposal may commit.
+    let other = s.input();
+    let candidate = s
+        .send(Route::Propose, &other)
+        .await
+        .unwrap()
+        .candidate
+        .unwrap();
+    assert_eq!(count(&s.db(), "memory_service_receipts"), 1);
+    let d = review(&candidate, "approve", None);
+    let prepared = s.command(Route::Review(&candidate.0), &d);
+    let response =
+        s.w.submit_memory(prepared)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    let result: Value = serde_json::from_slice(&response.json).unwrap();
+    let published: String = s
+        .db()
+        .query_row(
+            "SELECT current_id FROM memory_entries WHERE id=? AND status='Active'",
+            [&candidate.2],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_ne!(published, candidate.1);
+    assert_eq!(result["data"]["revision_id"], published);
+    assert_eq!(result["data"]["proposal_version"], 2);
+    assert_eq!(result["data"].as_object().unwrap().len(), 3);
+    assert_eq!(count(&s.db(), "memory_proposals"), 1);
+    s.state();
+}
+
+#[tokio::test]
+async fn rotation_after_commit_discards_the_entire_envelope() {
+    let (f, t, mut db) = prepare();
+    let client = f.enroll(&mut db, f.b);
+    f.grant(&mut db, f.b, &[Permission::Write]);
+    drop(db);
+    let s = Service::upgrade(f, t);
+    let mut v = s.input();
+    v["source"]["type"] = json!("agent_proposal");
+    let stage = || {
+        s.w.prepare_memory(
+            s.f.proof(s.f.b, &client),
+            Route::Propose,
+            v.to_string().as_bytes(),
+            None,
+        )
+    };
+    let command = stage().unwrap();
+    let mut conn = s.f.open();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    // Fault injection in the actual dispatcher, after W but before the
+    // final locked read. No transport or second actor is under test.
+    let mut rotated = false;
+    store::dispatch(
+        &mut conn,
+        command,
+        tx,
+        |op, receipt| {
+            let assembled = store::envelope(op, receipt)?;
+            let mut external = s.f.open();
+            assert_eq!(count(&external, "memory_service_receipts"), 1);
+            rotate_agent_token(&mut external, &idstr(s.f.root.actor), &idstr(s.f.b.actor)).unwrap();
+            rotated = true;
+            Ok(assembled)
+        },
+        store::public_error,
+    );
+    assert!(rotated);
+    assert!(rx.await.unwrap().is_err());
+    assert!(stage().is_err());
+    assert_eq!(count(&s.db(), "memory_service_receipts"), 1);
+    assert_eq!(count(&s.db(), "memory_proposals"), 1);
+    s.state();
+}

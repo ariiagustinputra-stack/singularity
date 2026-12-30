@@ -1,3 +1,4 @@
+use crate::memory::storage::service_store as store;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -754,6 +755,10 @@ pub fn compute_token_hash(raw: &str) -> [u8; 32] {
 /// Commands executed sequentially by the dedicated Single Writer Actor thread.
 pub enum WriteCommand {
     MemoryDenied(i64),
+    Envelope {
+        op: Box<store::Command>,
+        reply: oneshot::Sender<std::result::Result<store::Envelope, crate::memory::service::Error>>,
+    },
     Service {
         op: Box<crate::memory::storage::service_store::Command>,
         reply:
@@ -795,6 +800,7 @@ pub enum WriteCommand {
 pub struct WriterHandle {
     tx: mpsc::Sender<WriteCommand>,
     pub(crate) session: uuid::Uuid,
+    pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
     db_path: PathBuf,
 }
 
@@ -804,6 +810,25 @@ impl WriterHandle {
     pub(crate) fn reject_memory(&self, observed: i64) -> DatabaseError {
         let _ = self.tx.try_send(WriteCommand::MemoryDenied(observed));
         DatabaseError("memory operation unavailable".into())
+    }
+    /// Queue an immutable, already prepared operation without waiting for capacity.
+    /// A cancelled receiver cannot be replaced or polled again.
+    pub fn submit_memory(
+        &self,
+        op: store::Command,
+    ) -> Result<store::Pending, crate::memory::service::Error> {
+        use crate::memory::service::Error;
+        if op.session != self.session {
+            return Err(Error::Forbidden);
+        }
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .try_send(WriteCommand::Envelope {
+                op: Box::new(op),
+                reply,
+            })
+            .map_err(|_| Error::WriterBusy)?;
+        Ok(store::Pending(rx))
     }
     pub async fn service(
         &self,
@@ -827,7 +852,10 @@ impl WriterHandle {
         db_path: PathBuf,
         queue_capacity: usize,
     ) -> Result<(Self, std::thread::JoinHandle<()>), DatabaseError> {
-        let (tx, mut rx) = mpsc::channel::<WriteCommand>(queue_capacity);
+        if queue_capacity == 0 {
+            return Err(DatabaseError("empty writer queue".into()));
+        }
+        let (tx, mut rx) = mpsc::channel::<WriteCommand>(queue_capacity.min(128));
 
         let join = std::thread::Builder::new()
             .name("singularity-sqlite-writer".to_string())
@@ -840,11 +868,16 @@ impl WriterHandle {
                             );
                         }
                         WriteCommand::Service { op, reply } => {
-                            if !reply.is_closed() {
-                                let _ = reply.send(crate::memory::storage::service_store::execute(
-                                    &mut conn, *op,
-                                ));
-                            }
+                            store::dispatch(&mut conn, *op, reply, |_, r| Ok(r), |e| e);
+                        }
+                        WriteCommand::Envelope { op, reply } => {
+                            store::dispatch(
+                                &mut conn,
+                                *op,
+                                reply,
+                                store::envelope,
+                                store::public_error,
+                            );
                         }
                         WriteCommand::Memory { op, reply } => {
                             let _ = reply.send(crate::memory::storage::execute(&mut conn, *op));
@@ -915,6 +948,7 @@ impl WriterHandle {
                 tx,
                 db_path,
                 session: uuid::Uuid::new_v4(),
+                admission: std::sync::Arc::new(tokio::sync::Semaphore::new(32)),
             },
             join,
         ))

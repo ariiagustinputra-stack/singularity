@@ -895,7 +895,115 @@ mod c02 {
 
 mod c04 {
     use super::*;
-    // Storage boundaries only. HTTP/CLI H and Dst remain outside this target.
+    // Core writer turns only. HTTP/CLI H and Dst remain outside this target.
+    fn revoke_proposal(c: &Candidate) -> Value {
+        json!({"target":"proposal","proposal_id":c.0,"candidate_revision_id":c.1,
+            "proposal_version":1,"retry_key":key()})
+    }
+
+    fn event_count(s: &Service, action: &str) -> i64 {
+        s.db()
+            .query_row(
+                "SELECT count(*) FROM audit_log WHERE action=?",
+                [action],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn r2_revoke_before_handoff() {
+        let s = Service::new();
+        let body = s.input();
+        let c = s
+            .send(Route::Propose, &body)
+            .await
+            .unwrap()
+            .candidate
+            .unwrap();
+        let staged = s.command(Route::Propose, &body);
+        let denial_before = event_count(&s, "MEMORY_DENIED");
+        s.send(Route::Revoke, &revoke_proposal(&c)).await.unwrap();
+        let blocked =
+            s.w.submit_memory(staged)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap_err();
+        assert_eq!(blocked, singularity::memory::service::Error::NotFound);
+        assert_eq!(event_count(&s, "MEMORY_RETRY"), 0);
+        assert_eq!(event_count(&s, "MEMORY_DENIED"), denial_before + 1);
+        assert_eq!(count(&s.db(), "memory_service_receipts"), 2);
+        assert!(s.send(Route::Propose, &body).await.is_err());
+        s.state();
+    }
+
+    // The RESERVED lock holds the writer before A until both FIFO positions
+    // have been assigned. It is released before waiting for either result.
+    async fn competing_turns(revoke_first: bool) {
+        let s = Service::new();
+        let body = s.input();
+        let initial = s.send(Route::Propose, &body).await.unwrap();
+        let c = initial.candidate.unwrap();
+        let before = s.command(Route::Propose, &body);
+        let removal = s.command(Route::Revoke, &revoke_proposal(&c));
+        let barrier = s.f.open();
+        barrier.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let submit = |cmd| s.w.submit_memory(cmd).unwrap();
+        let (rev, retry) = if revoke_first {
+            (submit(removal), submit(before))
+        } else {
+            let retry = submit(before);
+            (submit(removal), retry)
+        };
+        barrier.execute_batch("ROLLBACK").unwrap();
+        drop(barrier);
+        // Deliberately don't consume the first result until R is durable.
+        let retired = rev.receive().await.unwrap();
+        let revoked: Value = serde_json::from_slice(&retired.json).unwrap();
+        assert_eq!(retired.status, 200);
+        assert_eq!(revoked["data"].as_object().unwrap().len(), 1);
+        assert!(revoked["data"]["receipt_id"].is_string());
+        assert_eq!(count(&s.db(), "memory_tombstones"), 1);
+        let delivery = retry.receive().await;
+        if revoke_first {
+            assert_eq!(
+                delivery.unwrap_err(),
+                singularity::memory::service::Error::NotFound
+            );
+            assert_eq!(event_count(&s, "MEMORY_RETRY"), 0);
+        } else {
+            let response = delivery.unwrap();
+            assert_eq!(response.status, 201);
+            let result: Value = serde_json::from_slice(&response.json).unwrap();
+            assert_ne!(result["operation_id"], initial.operation_id);
+            assert_eq!(result["version"], "1.0");
+            assert_eq!(
+                result["data"],
+                json!({"proposal_id":c.0,"candidate_revision_id":c.1,
+                "entry_id":c.2,"proposal_version":1,"base_revision_id":null,
+                "receipt_id":initial.receipt_id})
+            );
+            assert_eq!(event_count(&s, "MEMORY_RETRY"), 1);
+            let ordered:bool=s.db().query_row("SELECT
+                (SELECT max(sequence) FROM audit_log WHERE action='MEMORY_RETRY') <
+                (SELECT max(sequence) FROM audit_log WHERE action='MEMORY_COMMIT' AND json_extract(payload,'$.delta.action')='revoke')",[],|r|r.get(0)).unwrap();
+            assert!(ordered);
+        }
+        assert!(s.send(Route::Propose, &body).await.is_err());
+        assert_eq!(count(&s.db(), "memory_service_receipts"), 2);
+        s.state();
+    }
+
+    #[tokio::test]
+    async fn r4_handoff_first() {
+        competing_turns(false).await;
+    }
+    #[tokio::test]
+    async fn r5_revoke_first() {
+        competing_turns(true).await;
+    }
+
     #[tokio::test]
     async fn r3_revoke_before_retry() {
         let (f, t, mut db) = prepare();

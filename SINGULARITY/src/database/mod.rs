@@ -755,6 +755,10 @@ pub fn compute_token_hash(raw: &str) -> [u8; 32] {
 /// Commands executed sequentially by the dedicated Single Writer Actor thread.
 pub enum WriteCommand {
     MemoryDenied(i64),
+    Lookup {
+        op: Box<store::QueryCommand>,
+        reply: oneshot::Sender<Result<store::Envelope, crate::memory::service::Error>>,
+    },
     Envelope {
         op: Box<store::Command>,
         reply: oneshot::Sender<std::result::Result<store::Envelope, crate::memory::service::Error>>,
@@ -831,6 +835,19 @@ impl WriterHandle {
             .map_err(|_| Error::WriterBusy)?;
         Ok(store::Pending(rx))
     }
+    pub(crate) fn enqueue_query(
+        &self,
+        op: store::QueryCommand,
+    ) -> Result<store::Pending, crate::memory::service::Error> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .try_send(WriteCommand::Lookup {
+                op: Box::new(op),
+                reply,
+            })
+            .map_err(|_| crate::memory::service::Error::WriterBusy)?;
+        Ok(store::Pending(rx))
+    }
     pub async fn service(
         &self,
         op: crate::memory::storage::service_store::Command,
@@ -861,8 +878,12 @@ impl WriterHandle {
         let join = std::thread::Builder::new()
             .name("singularity-sqlite-writer".to_string())
             .spawn(move || {
+                let mut pages = store::Pages::default();
                 while let Some(cmd) = rx.blocking_recv() {
                     match cmd {
+                        WriteCommand::Lookup { op, reply } => {
+                            store::dispatch_query(&mut conn, &mut pages, *op, reply);
+                        }
                         WriteCommand::MemoryDenied(observed) => {
                             let _ = crate::memory::storage::service_store::record_denial(
                                 &mut conn, observed,
@@ -870,6 +891,7 @@ impl WriterHandle {
                         }
                         WriteCommand::Service { op, reply } => {
                             store::dispatch(&mut conn, *op, reply, |_, r| Ok(r), |e| e);
+                            pages.reconcile(&conn);
                         }
                         WriteCommand::Envelope { op, reply } => {
                             store::dispatch(
@@ -879,6 +901,7 @@ impl WriterHandle {
                                 store::envelope,
                                 store::public_error,
                             );
+                            pages.reconcile(&conn);
                         }
                         WriteCommand::Memory { op, reply } => {
                             let _ = reply.send(crate::memory::storage::execute(&mut conn, *op));

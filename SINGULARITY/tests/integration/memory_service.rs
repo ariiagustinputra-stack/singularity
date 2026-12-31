@@ -1032,6 +1032,7 @@ mod c02 {
     }
     #[tokio::test]
     async fn namespace_canaries() {
+        super::c05::shared_source_isolation().await;
         let (f, t, mut db) = prepare();
         let r = f.rule(f.root, Permission::Write);
         f.admin(
@@ -1251,5 +1252,434 @@ mod c04 {
         drop(test);
         t.join().unwrap();
         assert_eq!(before, s.state());
+    }
+}
+
+mod c05 {
+    use super::*;
+    use singularity::memory::{service::Error, storage::service_store::Lookup};
+
+    fn fixture() -> (Service, SecretToken) {
+        let (f, t, mut db) = prepare();
+        let agent = f.enroll(&mut db, f.b);
+        f.grant(&mut db, f.b, &[Permission::Search]);
+        f.grant(&mut db, f.root, &[Permission::Search]);
+        drop(db);
+        (Service::upgrade(f, t), agent)
+    }
+    async fn read(
+        s: &Service,
+        who: Option<&SecretToken>,
+        op: Lookup,
+        v: Value,
+    ) -> std::result::Result<Value, Error> {
+        let proof = match who {
+            Some(c) => s.f.proof(s.f.b, c),
+            None => s.f.proof(s.f.root, &s.token),
+        };
+        let env =
+            s.w.query_memory(proof, op, v.to_string().as_bytes())?
+                .receive()
+                .await?;
+        assert_eq!(env.status, 200);
+        let response: Value = serde_json::from_slice(&env.json).unwrap();
+        assert_eq!(response["version"], "1.0");
+        assert!(response["operation_id"].is_string());
+        Ok(response["data"].clone())
+    }
+    async fn publish_named(s: &Service, title: &str, body: &str) -> (String, String) {
+        let mut v = s.input();
+        v["title"] = json!(title);
+        v["body"] = json!(body);
+        let c = s.send(Route::Propose, &v).await.unwrap().candidate.unwrap();
+        let revision = s.approve(&c, None).await;
+        (c.2, revision)
+    }
+    fn request(s: &Service, query: &str) -> Value {
+        json!({"space_id":s.space,"query":query,"limit":1})
+    }
+    async fn continuation(s: &Service) -> Value {
+        let mut req = request(s, "synthetic");
+        let first = read(s, None, Lookup::Search, req.clone()).await.unwrap();
+        assert_eq!(first["next_cursor"].as_str().unwrap().len(), 64);
+        req["cursor"] = first["next_cursor"].clone();
+        req
+    }
+    #[tokio::test]
+    async fn stable_keyset() {
+        let (s, agent) = fixture();
+        let text = format!("{}🦀tail", "a ".repeat(255) + "a");
+        let exact = publish_named(&s, "MiXeD  %_", &text).await;
+        let partial = publish_named(&s, "mixed %_ extra", "body-canary").await;
+        let only = publish_named(&s, "other", "mixed").await;
+        let mut req = request(&s, "  MIXED  %_ ");
+        let mut got = Vec::new();
+        for expected in [&exact, &partial, &only] {
+            let page = read(&s, None, Lookup::Search, req.clone()).await.unwrap();
+            assert_eq!(page["items"].as_array().unwrap().len(), 1);
+            let item = &page["items"][0];
+            assert_eq!(item["entry_id"], expected.0);
+            assert_eq!(item["revision_id"], expected.1);
+            assert_eq!(item["title"]["type"], "untrusted_data");
+            assert_eq!(item["excerpt"]["type"], "untrusted_data");
+            if got.is_empty() {
+                assert_eq!(item["excerpt"]["text"], "a ".repeat(255) + "a");
+            }
+            got.push(item["entry_id"].clone());
+            assert!(page.get("total").is_none());
+            req["cursor"] = page["next_cursor"].clone();
+        }
+        assert!(req["cursor"].is_null());
+        let no_body = read(&s, Some(&agent), Lookup::Search, request(&s, "body-canary"))
+            .await
+            .unwrap();
+        assert_eq!(no_body, json!({"items":[],"next_cursor":null}));
+        let by_title = read(&s, Some(&agent), Lookup::Search, request(&s, "mixed"))
+            .await
+            .unwrap();
+        assert!(by_title["items"][0]["entry_id"].is_string());
+        assert!(by_title["items"][0].get("excerpt").is_none());
+        let get = json!({"entry_id":partial.0});
+        assert_eq!(
+            read(&s, Some(&agent), Lookup::Get, get.clone())
+                .await
+                .unwrap_err(),
+            Error::NotFound
+        );
+        assert_eq!(
+            read(&s, None, Lookup::Get, get).await.unwrap()["body"]["text"],
+            "body-canary"
+        );
+        let c = s.propose(Some((&partial.0, &partial.1))).await;
+        let view = read(&s, None, Lookup::Proposal, json!({"proposal_id":c.0}))
+            .await
+            .unwrap();
+        assert_eq!(view["body"]["type"], "untrusted_data");
+        let inbox = read(&s, None, Lookup::Inbox, json!({"space_id":s.space}))
+            .await
+            .unwrap();
+        assert_eq!(inbox["items"][0]["proposal_id"], c.0);
+        s.approve(&c, Some(&partial.1)).await;
+        let history = read(
+            &s,
+            None,
+            Lookup::History,
+            json!({"entry_id":partial.0,"revision_id":partial.1}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(history["state"], "superseded");
+        assert_eq!(history["body"]["text"], "body-canary");
+        assert_eq!(
+            count(
+                &s.db(),
+                "audit_log WHERE action='MEMORY_READ' AND payload LIKE '%body-canary%'"
+            ),
+            0
+        );
+        s.state();
+    }
+
+    #[tokio::test]
+    async fn epoch_change() {
+        let (s, agent) = fixture();
+        let (e, h) = s.publish().await;
+        s.publish().await;
+        let req = continuation(&s).await;
+        let mut swapped = req.clone();
+        swapped["query"] = json!("other");
+        assert_eq!(
+            read(&s, None, Lookup::Search, swapped).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        assert_eq!(
+            read(&s, Some(&agent), Lookup::Search, req.clone())
+                .await
+                .unwrap_err(),
+            Error::InvalidCursor
+        );
+        assert!(read(&s, None, Lookup::Search, req.clone()).await.is_ok());
+        assert_eq!(
+            read(&s, None, Lookup::Search, req).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        let next = continuation(&s).await;
+        // A new writer has no cursor cache, even with the same SQLite file.
+        let (other, thread) = WriterHandle::spawn(s.f.open(), s.f.c.database_path(), 8).unwrap();
+        let response = other
+            .query_memory(
+                s.f.proof(s.f.root, &s.token),
+                Lookup::Search,
+                next.to_string().as_bytes(),
+            )
+            .unwrap()
+            .receive()
+            .await;
+        assert_eq!(response.unwrap_err(), Error::InvalidCursor);
+        drop(other);
+        thread.join().unwrap();
+        s.send(Route::Archive(&e), &retire(&h)).await.unwrap();
+        assert_eq!(
+            read(&s, None, Lookup::Search, next).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        let page = read(&s, None, Lookup::Search, request(&s, "synthetic"))
+            .await
+            .unwrap();
+        assert!(page["next_cursor"].is_null());
+        assert_ne!(page["items"][0]["entry_id"], e);
+        let blocked = s.f.open();
+        blocked.execute_batch("CREATE TEMP TRIGGER reject_read BEFORE INSERT ON audit_log WHEN NEW.action='MEMORY_READ' BEGIN SELECT RAISE(ABORT,'synthetic read rejection'); END").unwrap();
+        let (other, thread) = WriterHandle::spawn(blocked, s.f.c.database_path(), 8).unwrap();
+        let response = other
+            .query_memory(
+                s.f.proof(s.f.root, &s.token),
+                Lookup::Search,
+                request(&s, "synthetic").to_string().as_bytes(),
+            )
+            .unwrap()
+            .receive()
+            .await;
+        assert_eq!(response.unwrap_err(), Error::AuditUnavailable);
+        drop(other);
+        thread.join().unwrap();
+        s.state();
+    }
+
+    pub(super) async fn shared_source_isolation() {
+        let mut f = Fixture::v1();
+        f.s = Scope {
+            namespace: Namespace::Shared(SpaceId::generate()),
+            class: Classification::Shared,
+        };
+        f.b.project = ProjectId::generate();
+        let mut db = f.enable();
+        let owner = f.setup(&mut db);
+        let client = f.enroll(&mut db, f.b);
+        let source = SourceId::generate();
+        f.admin(&mut db, Control::Source(f.root.project, source, true))
+            .unwrap();
+        f.grant(
+            &mut db,
+            f.b,
+            &[
+                Permission::Read,
+                Permission::Search,
+                Permission::History,
+                Permission::Review,
+                Permission::Update,
+                Permission::Write,
+            ],
+        );
+        f.grant(&mut db, f.root, &[Permission::Search, Permission::Review]);
+        let (open, open_revision) = f
+            .write(&mut db, &owner, f.record(Uuid::new_v4(), "shared marker"))
+            .unwrap();
+        let mut restricted = f.record(Uuid::new_v4(), "restricted marker");
+        restricted.source = Source::ProjectReference(f.root.project, source);
+        let (hidden, revision) = f.write(&mut db, &owner, restricted).unwrap();
+        drop(db);
+        let s = Service::upgrade(f, owner);
+        let get = |id: EntryId| json!({"entry_id":id});
+        let mut v = s.input();
+        v["classification"] = json!("shared");
+        v["source"] = json!({"type":"project_reference","source_id":source});
+        let pending = s.send(Route::Propose, &v).await.unwrap().candidate.unwrap();
+        let sel = json!({"proposal_id":pending.0});
+        assert!(read(&s, None, Lookup::Proposal, sel.clone()).await.is_ok());
+        assert_eq!(
+            read(&s, Some(&client), Lookup::Proposal, sel).await.err(),
+            Some(Error::NotFound)
+        );
+        let inbox = json!({"space_id":s.space});
+        assert_eq!(
+            read(&s, None, Lookup::Inbox, inbox.clone()).await.unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            read(&s, Some(&client), Lookup::Inbox, inbox).await.unwrap()["items"],
+            json!([])
+        );
+        assert!(read(&s, Some(&client), Lookup::Get, get(open))
+            .await
+            .is_ok());
+        assert!(read(&s, None, Lookup::Get, get(hidden)).await.is_ok());
+        assert_eq!(
+            read(&s, Some(&client), Lookup::Get, get(hidden))
+                .await
+                .err(),
+            Some(Error::NotFound)
+        );
+        let hist = json!({"entry_id":hidden,"revision_id":revision});
+        assert!(read(&s, None, Lookup::History, hist.clone()).await.is_ok());
+        assert_eq!(
+            read(&s, Some(&client), Lookup::History, hist).await.err(),
+            Some(Error::NotFound)
+        );
+        let query = json!({"space_id":s.space,"query":"marker"});
+        for (who, n) in [(None, 2), (Some(&client), 1)] {
+            let matches = read(&s, who, Lookup::Search, query.clone()).await.unwrap();
+            assert_eq!(matches["items"].as_array().unwrap().len(), n);
+            if n == 1 {
+                assert_eq!(matches["items"][0]["entry_id"], json!(open));
+            }
+        }
+        let attempt = |op: Route<'_>, input: &Value| {
+            s.w.prepare_memory(
+                s.f.proof(s.f.b, &client),
+                op,
+                input.to_string().as_bytes(),
+                None,
+            )
+        };
+        let mut comment = review(&pending, "comment", None);
+        comment["comment"] = json!("sample");
+        let mut correction = s.input();
+        correction["source"] = json!({"type":"agent_proposal"});
+        correction["classification"] = json!("shared");
+        correction["entry_id"] = json!(hidden);
+        correction["base_revision_id"] = json!(revision);
+        let review_denied = attempt(Route::Review(&pending.0), &comment).is_err();
+        let correction_denied = attempt(Route::Propose, &correction).is_err();
+        assert_eq!((review_denied, correction_denied), (true, true));
+        let mut normal = s.input();
+        normal["classification"] = json!("shared");
+        let plain = s
+            .send(Route::Propose, &normal)
+            .await
+            .unwrap()
+            .candidate
+            .unwrap();
+        comment["candidate_revision_id"] = json!(plain.1);
+        assert!(attempt(Route::Review(&plain.0), &comment).is_ok());
+        correction["entry_id"] = json!(open);
+        correction["base_revision_id"] = json!(open_revision);
+        assert!(attempt(Route::Propose, &correction).is_ok());
+    }
+
+    async fn hidden_deadline() {
+        let (f, t, mut db) = prepare();
+        f.grant(&mut db, f.root, &[Permission::Search]);
+        let agent = f.enroll(&mut db, f.b);
+        f.grant(&mut db, f.b, &[Permission::Search, Permission::Read]);
+        for _ in 0..2 {
+            f.write(&mut db, &t, f.record(Uuid::new_v4(), "visible marker"))
+                .unwrap();
+        }
+        let until = now_unix_ms() + 8000;
+        let mut secret = f.record(Uuid::new_v4(), "hidden marker");
+        secret.expires_ms = until;
+        let (entry, _) = f.write(&mut db, &t, secret).unwrap();
+        let mut rule = f.rule(f.b, Permission::Search);
+        rule.entry = Some(entry);
+        rule.effect = Effect::Deny;
+        f.admin(&mut db, Control::Grant(rule)).unwrap();
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut queries = Vec::new();
+        for who in [None, Some(&agent)] {
+            let mut req = request(&s, "marker");
+            let first = read(&s, who, Lookup::Search, req.clone()).await.unwrap();
+            assert!(first["next_cursor"].is_string());
+            req["cursor"] = first["next_cursor"].clone();
+            queries.push((who, req));
+        }
+        let left = until - now_unix_ms();
+        assert!(left > 0);
+        tokio::time::sleep(std::time::Duration::from_millis(left as u64 + 10)).await;
+        for (who, req) in queries {
+            let result = read(&s, who, Lookup::Search, req).await;
+            if who.is_none() {
+                assert_eq!(result.err(), Some(Error::InvalidCursor));
+            } else {
+                let page = result.expect("hidden deadline cancelled visible continuation");
+                assert_eq!(page["items"].as_array().unwrap().len(), 1);
+                assert_ne!(page["items"][0]["entry_id"], json!(entry));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn acl_horizon() {
+        hidden_deadline().await;
+        let (f, t, mut db) = prepare();
+        f.grant(&mut db, f.root, &[Permission::Search]);
+        let mut entries = Vec::new();
+        for _ in 0..3 {
+            let (entry, _) = f
+                .write(&mut db, &t, f.record(Uuid::new_v4(), "time-marker"))
+                .unwrap();
+            entries.push(entry);
+        }
+        let until = now_unix_ms() + 8000;
+        let mut rule = f.rule(f.root, Permission::Read);
+        rule.entry = Some(entries[0]);
+        rule.expires_ms = until;
+        rule.effect = Effect::Deny;
+        f.admin(&mut db, Control::Grant(rule)).unwrap();
+        drop(db);
+        let s = Service::upgrade(f, t);
+        let mut req = request(&s, "time-marker");
+        let first = read(&s, None, Lookup::Search, req.clone()).await.unwrap();
+        assert_ne!(first["items"][0]["entry_id"], entries[0].uuid().to_string());
+        assert!(first["next_cursor"].is_string());
+        req["cursor"] = first["next_cursor"].clone();
+        let before = s.state();
+        let remaining = until - now_unix_ms();
+        assert!(remaining > 0, "fixture exceeded its validity window");
+        tokio::time::sleep(std::time::Duration::from_millis(remaining as u64 + 10)).await;
+        assert_eq!(
+            read(&s, None, Lookup::Search, req).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        assert_eq!(s.state().0, before.0);
+        let page = read(
+            &s,
+            None,
+            Lookup::Search,
+            json!({"space_id":s.space,"query":"time-marker"}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn clock_anomaly() {
+        let (s, _) = fixture();
+        s.publish().await;
+        s.publish().await;
+        let req = continuation(&s).await;
+        let mut db = s.f.open();
+        let tx = db.transaction().unwrap();
+        singularity::audit::append_audit_in_tx(
+            &tx,
+            None,
+            "MEMORY_DENIED",
+            &json!({"decision":"deny"}),
+            now_unix_ms() + 600000,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let before = count(&s.db(), "audit_log WHERE action='MEMORY_READ'");
+        assert_eq!(
+            read(&s, None, Lookup::Search, req).await.unwrap_err(),
+            Error::InvalidCursor
+        );
+        assert_eq!(
+            read(&s, None, Lookup::Search, request(&s, "synthetic"))
+                .await
+                .unwrap_err(),
+            Error::NotReady
+        );
+        assert_eq!(
+            count(&s.db(), "audit_log WHERE action='MEMORY_READ'"),
+            before
+        );
+        s.state();
     }
 }

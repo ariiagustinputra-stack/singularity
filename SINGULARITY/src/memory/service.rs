@@ -201,6 +201,23 @@ impl Horizon {
             elapsed_end,
         })
     }
+    /// Tighten both bounds against the original sample. Never renew a
+    /// continuation or derive its validity from inaccessible payloads.
+    pub(crate) fn restrict(&mut self, until: i64) -> Result<(), Error> {
+        if until <= self.last.utc_ms {
+            return Err(Error::InvalidCursor);
+        }
+        if until < self.utc_end {
+            let end = self
+                .last
+                .elapsed_ms
+                .checked_add((until - self.last.utc_ms) as u64)
+                .ok_or(Error::InvalidCursor)?;
+            self.elapsed_end = self.elapsed_end.min(end);
+            self.utc_end = until;
+        }
+        Ok(())
+    }
     pub fn check(&mut self, now: Sample) -> Result<(), Error> {
         if now.utc_ms < self.last.utc_ms
             || now.elapsed_ms < self.last.elapsed_ms

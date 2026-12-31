@@ -6,7 +6,7 @@ use super::{Permission, Revision, RevisionId, State};
 
 pub const VERSION: &str = "1.0";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Error {
     InvalidRequest,
@@ -169,7 +169,7 @@ pub trait Clock {
 
 /// An exclusive visibility horizon, never renewed by requesting another page.
 /// Caller must invalidate on restart, binding, request or epoch mismatch.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Horizon {
     last: Sample,
     utc_end: i64,

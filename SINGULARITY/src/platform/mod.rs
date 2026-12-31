@@ -1,3 +1,4 @@
+pub(crate) mod consent;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::path::{Path, PathBuf};

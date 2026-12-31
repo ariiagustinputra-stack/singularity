@@ -5,13 +5,21 @@ use crate::memory::service::{clock::InstanceClock, dto, Clock, Intent};
 use rusqlite::{types::Value as Cell, Transaction};
 use serde_json::{json, Value as J};
 use std::collections::BTreeMap;
+mod admin;
 mod cursor;
 mod delivery;
+pub(crate) mod host;
+mod issue;
+enum Mode {
+    Direct,
+    Challenge,
+    Inspect,
+}
 mod lookup;
 pub(crate) use cursor::Pages;
 pub(crate) use delivery::{dispatch, envelope, public_error};
 pub use delivery::{Envelope, Pending};
-pub(crate) use lookup::dispatch_query;
+pub(crate) use lookup::{dispatch_query, InspectRead};
 pub use lookup::{Lookup, QueryCommand};
 mod evidence;
 mod lifecycle;
@@ -26,6 +34,11 @@ pub(crate) use replay::{invalidate, transition, verify};
 #[derive(Clone, Copy)]
 pub enum Route<'a> {
     Propose,
+    Bind,
+    Space,
+    Grant,
+    Withdraw,
+    ExportPolicy,
     Evidence,
     Source,
     Review(&'a str),
@@ -38,11 +51,32 @@ struct Input {
     op: String,
     path: Option<String>,
     body: J,
+    registration: Option<issue::Commitments>,
 }
 impl Input {
     fn parse(route: Route<'_>, bytes: &[u8]) -> Result<Self> {
         use dto::decode as wire;
         let (op, path) = match route {
+            Route::Bind => {
+                wire::<dto::Bind>(bytes).map_err(|_| deny())?;
+                ("bind", None)
+            }
+            Route::Space => {
+                wire::<dto::Space>(bytes).map_err(|_| deny())?;
+                ("space", None)
+            }
+            Route::Grant => {
+                wire::<dto::Grant>(bytes).map_err(|_| deny())?;
+                ("grant", None)
+            }
+            Route::Withdraw => {
+                wire::<dto::Withdraw>(bytes).map_err(|_| deny())?;
+                ("withdraw", None)
+            }
+            Route::ExportPolicy => {
+                wire::<dto::ExportPolicy>(bytes).map_err(|_| deny())?;
+                ("export-policy", None)
+            }
             Route::Source => {
                 wire::<dto::SourceControl>(bytes).map_err(|_| deny())?;
                 ("source", None)
@@ -92,6 +126,7 @@ impl Input {
             op: op.into(),
             path: path.map(str::to_owned),
             body,
+            registration: None,
         })
     }
     fn action(&self) -> &str {
@@ -217,6 +252,9 @@ fn project_matches(b: Binding, r: Revision) -> bool {
 }
 fn access(db: &Connection, b: Binding, input: &Input, now: i64) -> Result<Access> {
     let p = load(db)?;
+    if admin::applies(input) {
+        return admin::access(db, &p, b, input, now);
+    }
     let v = &input.body;
     let target = input.path.clone().or_else(|| {
         v["proposal_id"]
@@ -406,6 +444,7 @@ pub struct Command {
     confirmation: Option<SecretToken>,
     guard: Guard,
     issued: i64,
+    sample: crate::memory::service::Sample,
     start: Instant,
     clock: std::sync::Arc<InstanceClock>,
     _permit: tokio::sync::OwnedSemaphorePermit,
@@ -416,6 +455,9 @@ pub struct Command {
 pub struct Receipt {
     pub operation_id: String,
     pub receipt_id: String,
+    pub space_id: Option<String>,
+    pub binding_id: Option<String>,
+    fresh_binding: bool,
     pub candidate: Option<(String, String, String)>,
     pub review: Option<(i64, Option<String>)>,
 }
@@ -476,6 +518,35 @@ fn inspect_request(db: &Connection, proof: &Proof, i: &Input, now: i64) -> Resul
 pub struct Challenge(Command);
 
 impl database::WriterHandle {
+    /// Resolve both authenticated credentials from one snapshot. No caller
+    /// supplied actor, project, client or effective role is accepted.
+    pub(crate) fn resolve_memory(
+        &self,
+        actor: SecretToken,
+        client: SecretToken,
+    ) -> std::result::Result<Proof, crate::memory::service::Error> {
+        use crate::memory::service::Error;
+        let db = database::open_reader_connection(self.db_path()).map_err(|_| Error::NotReady)?;
+        let tx = db.unchecked_transaction().map_err(|_| Error::NotReady)?;
+        if memory_schema::version(&tx).map_err(|_| Error::NotReady)? != 3 {
+            return Err(Error::NotReady);
+        }
+        let a = authenticate_token(&tx, &actor).map_err(|_| Error::InvalidCredentials)?;
+        let (c, p): (String, String) = tx
+            .query_row(
+                "SELECT client,project FROM memory_bindings WHERE actor=? AND client_hash=?",
+                params![a.id, client.sha256()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| Error::InvalidCredentials)?;
+        let proof = Proof {
+            actor,
+            client,
+            binding: binding(a.id, c, p).map_err(|_| Error::InvalidCredentials)?,
+        };
+        identity(&tx, &proof).map_err(|_| Error::InvalidCredentials)?;
+        Ok(proof)
+    }
     /// Prepare only consent-requiring requests. The resulting capability
     /// cannot enter a writer queue before a separate trusted confirmation.
     pub fn challenge_memory(
@@ -484,7 +555,7 @@ impl database::WriterHandle {
         route: Route<'_>,
         bytes: &[u8],
     ) -> Result<Challenge> {
-        let command = self.stage_memory(proof, route, bytes, None, true)?;
+        let command = self.stage_memory(proof, route, bytes, None, Mode::Challenge)?;
         Ok(Challenge(command))
     }
 
@@ -518,7 +589,7 @@ impl database::WriterHandle {
         bytes: &[u8],
         confirmation: Option<SecretToken>,
     ) -> Result<Command> {
-        self.stage_memory(proof, route, bytes, confirmation, false)
+        self.stage_memory(proof, route, bytes, confirmation, Mode::Direct)
     }
 
     fn stage_memory(
@@ -527,7 +598,7 @@ impl database::WriterHandle {
         route: Route<'_>,
         bytes: &[u8],
         confirmation: Option<SecretToken>,
-        challenge_only: bool,
+        mode: Mode,
     ) -> Result<Command> {
         let start = Instant::now();
         let permit = self
@@ -535,14 +606,27 @@ impl database::WriterHandle {
             .clone()
             .try_acquire_owned()
             .map_err(|_| DatabaseError("memory admission full".into()))?;
-        let issued = utc(&self.clock)?;
+        let sample = self.clock.sample().map_err(|_| deny())?;
+        let issued = sample.utc_ms;
         let input = Input::parse(route, bytes).map_err(|_| self.reject_memory(issued))?;
         let db = database::open_reader_connection(self.db_path())?;
         let tx = db.unchecked_transaction()?;
         verify_state(&tx)?;
-        let guard = if challenge_only {
+        let guard = if !matches!(mode, Mode::Direct) {
             inspect_request(&tx, &proof, &input, issued).and_then(|g| {
-                check(g.requires_consent)?;
+                check(matches!(mode, Mode::Inspect) || g.requires_consent)?;
+                if matches!(mode, Mode::Inspect)
+                    && g.requires_consent
+                    && proof.binding.actor != load(&tx)?.owner
+                {
+                    let a = access(&tx, proof.binding, &input, issued)?;
+                    let scope: Scope = decode(tx.query_row(
+                        "SELECT scope FROM memory_spaces WHERE id=?",
+                        [a.scope],
+                        |r| r.get(0),
+                    )?)?;
+                    check(!matches!(scope.namespace, Namespace::Agent { .. }))?;
+                }
                 Ok(g)
             })
         } else {
@@ -556,6 +640,7 @@ impl database::WriterHandle {
             confirmation,
             guard,
             issued,
+            sample,
             start,
             clock: self.clock.clone(),
             _permit: permit,
@@ -611,9 +696,14 @@ fn execute(
     let result = (|| {
         live(c, now)?;
         check(!cancelled())?;
+        if c.input.op == "bind" {
+            issue::active(&tx, &c.input)?;
+        }
         let current =
             guard(&tx, &c.proof, &c.input, c.confirmation.as_ref(), now).map_err(|_| deny())?;
         check(current.authorization == c.guard.authorization)?;
+        #[cfg(test)]
+        c.clock.point('A');
         let (b, h) = identity(&tx, &c.proof)?;
         let a = access(&tx, b, &c.input, now)?;
         let op = format!("1.0/{}", c.input.op);
@@ -672,6 +762,17 @@ fn execute(
         let receipt = Receipt {
             operation_id,
             receipt_id: text(&d["receipt_id"])?.into(),
+            binding_id: if c.input.op == "bind" {
+                Some(text(&d["target"])?.into())
+            } else {
+                None
+            },
+            fresh_binding: c.input.op == "bind" && !retry,
+            space_id: if c.input.op == "space" {
+                Some(text(&d["target"])?.into())
+            } else {
+                None
+            },
             candidate: if c.input.op == "propose" {
                 Some((
                     text(&d["target"])?.into(),
@@ -743,6 +844,17 @@ fn execute(
         database::crash_at("after");
     } else {
         commit_memory(tx, &head)?;
+        #[cfg(test)]
+        c.clock.point(
+            if matches!(
+                c.input.op.as_str(),
+                "archive" | "revoke" | "purge" | "retention" | "source"
+            ) {
+                'R'
+            } else {
+                'W'
+            },
+        );
     }
     Ok((receipt, epoch, end))
 }

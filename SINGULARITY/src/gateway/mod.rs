@@ -1,3 +1,4 @@
+pub(crate) mod memory;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -160,6 +161,7 @@ pub fn build_router(state: AppState, max_body_bytes: usize) -> Router {
             guard_request,
         ))
         .layer(DefaultBodyLimit::max(max_body_bytes))
+        .route("/api/v1/memory/*path", axum::routing::any(memory::handle))
         .with_state(state)
 }
 

@@ -54,6 +54,8 @@ requests!(
     EntrySelector,
     HistorySelector,
     ProposalSelector,
+    InitialBinding,
+    ArchiveSelector,
     Empty
 );
 #[cfg(test)]
@@ -528,6 +530,20 @@ pub struct ProposalSelector {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Empty {}
+
+// Only for local offline maintenance. These are not HTTP operations.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArchiveSelector {
+    pub archive_id: Id,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InitialBinding {
+    pub target_actor_id: Id,
+    pub client_id: Id,
+    pub project_id: Id,
+}
 
 // Output-only. Never deserialize a client-supplied trusted view.
 #[derive(Serialize)]

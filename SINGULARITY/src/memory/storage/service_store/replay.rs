@@ -287,7 +287,12 @@ fn prefix(src: &Connection, db: &Connection, cut: i64, actor: &str, d: &J) -> Re
         params![actor, generation, text(&d["epoch"])?],
     )?;
     copy(src, db, "memory_projects", "")?;
-    copy(src, db, "memory_spaces", "")?;
+    // A space created after the v2 cut must not seed its own history.
+    for item in array(&d["spaces"])? {
+        let name = text(&item[0])?;
+        uuid(name)?;
+        copy(src, db, "memory_spaces", &format!("WHERE id='{name}'"))?;
+    }
     // Source membership can change in v3. Rebuild the registry as it
     // stood at the cut, prior to validation of the v2 audit prefix.
     evidence::restore_registry(db)?;
@@ -304,7 +309,8 @@ fn prefix(src: &Connection, db: &Connection, cut: i64, actor: &str, d: &J) -> Re
     for b in array(&d["bindings"])? {
         check(array(b)?.len() == 6)?;
         let (a, c, p) = (text(&b[0])?, text(&b[1])?, text(&b[2])?);
-        let live:Option<([u8;32],[u8;32])>=src.query_row("SELECT actor_hash,client_hash FROM memory_bindings WHERE actor=? AND client=? AND project=?",params![a,c,p],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let initial = derived(text(&d["seed"])?, &encode(b)?);
+        let live:Option<([u8;32],[u8;32])>=src.query_row("SELECT actor_hash,client_hash FROM memory_bindings JOIN memory_binding_handles USING(actor,client,project) WHERE actor=? AND client=? AND project=? AND id=?",params![a,c,p,initial],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let (ah, ch) = if let Some((a, c)) = live {
             check(hash(&a) == b[4] && hash(&c) == b[5])?;
             (a.to_vec(), c.to_vec())
@@ -425,6 +431,11 @@ fn replay_input(src: &Connection, event: &str, d: &J) -> Result<(Input, bool)> {
             }
             Route::Review(path)
         }
+        "1.0/bind" => Route::Bind,
+        "1.0/space" => Route::Space,
+        "1.0/grant" => Route::Grant,
+        "1.0/withdraw" => Route::Withdraw,
+        "1.0/export-policy" => Route::ExportPolicy,
         "1.0/source" => Route::Source,
         "1.0/evidence" => Route::Evidence,
         "1.0/archive" => Route::Archive(path),
@@ -433,7 +444,8 @@ fn replay_input(src: &Connection, event: &str, d: &J) -> Result<(Input, bool)> {
         "1.0/revoke" => Route::Revoke,
         _ => return Err(deny()),
     };
-    Ok((Input::parse(route, encode(body)?.as_bytes())?, erased))
+    let input = Input::parse(route, encode(body)?.as_bytes())?;
+    Ok((input, erased))
 }
 fn invalidate_rows(db: &Connection, d: &J, now: i64) -> Result<()> {
     let target = text(&d["actor"])?;
@@ -502,6 +514,9 @@ fn compare_rows(src: &Connection, expected: &Connection) -> Result<()> {
 // Check required effects at their decision slot, even when later events
 // supersede or purge them. Do not infer a transition from a receipt alone.
 fn obligations(db: &Connection, seq: i64, d: &J) -> Result<()> {
+    if admin::is_delta(d) {
+        return admin::verify(db, d);
+    }
     let action = text(&d["action"])?;
     if matches!(action, "revoke" | "close") {
         let key = if d["input"]["target"] == "proposal" {
@@ -584,7 +599,7 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
     )?;
     // Historical snapshots that depended on destroyed bytes are commitments.
     // After the last destructive slot, require exact snapshot equality again.
-    let last_removal:i64=src.query_row("SELECT coalesce(max(sequence),0) FROM audit_log WHERE action='MEMORY_COMMIT' AND sequence>=? AND (json_extract(payload,'$.event')='invalidate_actor' OR json_extract(payload,'$.delta.action')='purge')",[cut],|r|r.get(0))?;
+    let last_removal:i64=src.query_row("SELECT coalesce(max(sequence),0) FROM audit_log WHERE action='MEMORY_COMMIT' AND sequence>=? AND (json_extract(payload,'$.event')='invalidate_actor' OR json_extract(payload,'$.delta.action')='purge' OR (json_extract(payload,'$.event')='1.0/revoke' AND json_extract(payload,'$.delta.input.target')='binding'))",[cut],|r|r.get(0))?;
     let mut operations = std::collections::HashSet::new();
     let mut last_utc: i64 = src.query_row(
         "SELECT coalesce(max(created_at),0) FROM audit_log WHERE sequence<? AND action GLOB 'MEMORY_*'",
@@ -622,8 +637,14 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
                 invalidate_rows(&db, d, now)?;
             } else {
                 semantic(operations.insert(text(&d["operation_id"])?.to_owned()))?;
-                let (input, erased) = replay_input(src, event, d)?;
-                complete &= !erased;
+                let (mut input, erased) = replay_input(src, event, d)?;
+                // Only the original bind consumes proof. Retry checks the handle
+                // at its historical slot. Once revoked, the replay DB holds
+                // commitments, never credential hashes to hash a second time.
+                if event == "1.0/bind" {
+                    input.registration = Some(issue::reconstruct(src, d)?);
+                }
+                complete &= !erased && !issue::removed(&input);
                 let b = binding(
                     actor,
                     text(&d["client_id"])?.into(),
@@ -659,7 +680,7 @@ pub(crate) fn verify(src: &Connection) -> Result<String> {
                 v.as_object().is_some_and(|m| m.len() == 3)
                     && matches!(
                         text(&v["operation"])?,
-                        "search" | "get" | "history" | "inbox" | "proposal"
+                        "search" | "get" | "history" | "inbox" | "proposal" | "capabilities"
                     ),
             )?;
             semantic(db.query_row("SELECT EXISTS(SELECT 1 FROM memory_binding_handles h JOIN memory_bindings b USING(actor,client,project)

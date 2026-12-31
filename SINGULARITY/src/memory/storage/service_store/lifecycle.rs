@@ -2,7 +2,7 @@
 use super::*;
 use crate::memory::service::{review_change, Basis, Expected, Head, Review};
 
-fn cas(changes: usize) -> Result<()> {
+pub(super) fn cas(changes: usize) -> Result<()> {
     if changes == 1 {
         Ok(())
     } else {
@@ -12,7 +12,7 @@ fn cas(changes: usize) -> Result<()> {
 fn rid(s: &str) -> Result<RevisionId> {
     RevisionId::parse(s).map_err(|_| deny())
 }
-fn eid(s: &str) -> Result<EntryId> {
+pub(super) fn eid(s: &str) -> Result<EntryId> {
     EntryId::parse(s).map_err(|_| deny())
 }
 fn kind(v: &str) -> Result<Kind> {
@@ -126,6 +126,9 @@ pub(super) fn check_origin(db: &Connection, rev: Revision) -> Result<()> {
     Ok(())
 }
 pub(super) fn retry_allowed(db: &Connection, d: &J, now: i64) -> Result<()> {
+    if admin::is_delta(d) {
+        return admin::verify(db, d);
+    }
     let target = text(&d["target"])?;
     match text(&d["action"])? {
         "propose" | "comment" | "approve" | "reject" => {
@@ -160,7 +163,11 @@ pub(super) fn mutate(
     let seed = text(&d["receipt_id"])?.to_owned();
     uuid(&seed)?;
     uuid(text(&d["operation_id"])?)?;
-    let target = if i.op == "propose" {
+    let target = if i.op == "bind" {
+        derived(&seed, "binding")
+    } else if i.op == "space" {
+        admin::target(db, b, i, &seed)?
+    } else if i.op == "propose" {
         derived(&seed, "proposal")
     } else {
         a.target.ok_or_else(deny)?
@@ -183,7 +190,7 @@ pub(super) fn mutate(
     d["path"] = json!(i.path);
     d["action"] = json!(i.action());
     d["scope"] = json!(a.scope);
-    if i.op != "source" {
+    if i.op != "source" && !admin::applies(i) {
         d["entry_id"] = json!(entry);
     }
     d["target"] = json!(target);
@@ -211,6 +218,9 @@ pub(super) fn mutate(
         ],
     )?;
     db.execute("UPDATE memory_catalog SET generation=generation+1", [])?;
+    if admin::applies(i) {
+        return admin::apply(db, b, i, d, now);
+    }
     if i.op == "source" {
         db.execute(
             "UPDATE memory_catalog SET policy_epoch=?",

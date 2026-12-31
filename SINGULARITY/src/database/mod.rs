@@ -754,6 +754,8 @@ pub fn compute_token_hash(raw: &str) -> [u8; 32] {
 
 /// Commands executed sequentially by the dedicated Single Writer Actor thread.
 pub enum WriteCommand {
+    #[cfg(test)]
+    Inject(fn(&mut Connection), oneshot::Sender<()>),
     MemoryDenied(i64),
     Lookup {
         op: Box<store::QueryCommand>,
@@ -804,11 +806,59 @@ pub enum WriteCommand {
 pub struct WriterHandle {
     tx: mpsc::Sender<WriteCommand>,
     pub(crate) session: uuid::Uuid,
+    pub(crate) owner_prompts: bool,
     pub(crate) clock: std::sync::Arc<crate::memory::service::clock::InstanceClock>,
     pub(crate) admission: std::sync::Arc<tokio::sync::Semaphore>,
     db_path: PathBuf,
 }
 
+/// Offline transport has no database handle. Keep the instance mutex until
+/// the last queued operation finishes, including cancellation and early return.
+pub(crate) struct OfflineSession {
+    worker: Option<(WriterHandle, std::thread::JoinHandle<()>)>,
+    _lock: crate::platform::InstanceMutex,
+}
+impl OfflineSession {
+    pub(crate) fn acquire(
+        config: &crate::config::AppConfig,
+        owner_prompts: bool,
+    ) -> Result<Self, crate::memory::service::Error> {
+        use crate::memory::service::Error;
+        let lock = crate::platform::InstanceMutex::try_acquire(&config.root_dir)
+            .map_err(|_| Error::WriterBusy)?;
+        let path = config.database_path();
+        if !path.is_file() {
+            return Err(Error::NotReady);
+        }
+        let (db, _) = open_and_verify_database(&path).map_err(|_| Error::NotReady)?;
+        let mut worker = WriterHandle::spawn(db, path, config.writer_queue_capacity)
+            .map_err(|_| Error::NotReady)?;
+        worker.0.owner_prompts = owner_prompts;
+        Ok(Self {
+            worker: Some(worker),
+            _lock: lock,
+        })
+    }
+    pub(crate) fn writer(&self) -> &WriterHandle {
+        &self.worker.as_ref().expect("active offline session").0
+    }
+    fn drain(&mut self) -> Result<(), crate::memory::service::Error> {
+        if let Some((writer, join)) = self.worker.take() {
+            drop(writer);
+            join.join()
+                .map_err(|_| crate::memory::service::Error::NotReady)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn close(mut self) -> Result<(), crate::memory::service::Error> {
+        self.drain()
+    }
+}
+impl Drop for OfflineSession {
+    fn drop(&mut self) {
+        let _ = self.drain();
+    }
+}
 impl WriterHandle {
     // Early rejection can never produce success, even if admission is full.
     // Enqueue only the constant denial event. No caller metadata crosses here.
@@ -875,12 +925,28 @@ impl WriterHandle {
         }
         let (tx, mut rx) = mpsc::channel::<WriteCommand>(queue_capacity.min(128));
 
+        let clock = std::sync::Arc::new(crate::memory::service::clock::InstanceClock::new());
+        let worker_clock = clock.clone();
         let join = std::thread::Builder::new()
             .name("singularity-sqlite-writer".to_string())
             .spawn(move || {
                 let mut pages = store::Pages::default();
                 while let Some(cmd) = rx.blocking_recv() {
+                    if matches!(
+                        &cmd,
+                        WriteCommand::Envelope { .. }
+                            | WriteCommand::Service { .. }
+                            | WriteCommand::Memory { .. }
+                    ) && worker_clock.invalidate().is_err()
+                    {
+                        break;
+                    }
                     match cmd {
+                        #[cfg(test)]
+                        WriteCommand::Inject(action, ack) => {
+                            action(&mut conn);
+                            let _ = ack.send(());
+                        }
                         WriteCommand::Lookup { op, reply } => {
                             store::dispatch_query(&mut conn, &mut pages, *op, reply);
                         }
@@ -972,7 +1038,8 @@ impl WriterHandle {
                 tx,
                 db_path,
                 session: uuid::Uuid::new_v4(),
-                clock: std::sync::Arc::new(crate::memory::service::clock::InstanceClock::new()),
+                clock,
+                owner_prompts: false,
                 admission: std::sync::Arc::new(tokio::sync::Semaphore::new(32)),
             },
             join,

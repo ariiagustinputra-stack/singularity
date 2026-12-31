@@ -1,3 +1,4 @@
+pub(crate) mod memory;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -39,6 +40,18 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Versioned memory operation. JSON only on stdin, no content in argv.
+    Memory {
+        operation: String,
+        #[arg(long)]
+        json: bool,
+        /// Run an exclusive local Core session without a network connection.
+        #[arg(long)]
+        offline: bool,
+        /// Allow native local confirmation only in an explicit offline session.
+        #[arg(long, requires = "offline")]
+        owner_prompts: bool,
+    },
     /// Initialize runtime directories, SQLite schema, and first OWNER account.
     Init {
         /// Name for the initial OWNER account.
@@ -46,7 +59,11 @@ enum Command {
         owner_name: String,
     },
     /// Run the local HTTP gateway bound strictly to 127.0.0.1.
-    Serve,
+    Serve {
+        /// Allow interactive local owner confirmation. Denied by default.
+        #[arg(long)]
+        owner_prompts: bool,
+    },
     /// Show non-secret local daemon and database status.
     Status,
     /// Manage agent identities and tokens (offline, requires stopped daemon and OWNER token).
@@ -162,13 +179,25 @@ enum AuditCommand {
 }
 
 pub async fn run_from_env() -> Result<(), String> {
+    match run_with_exit().await? {
+        0 => Ok(()),
+        _ => Err("memory operation failed".into()),
+    }
+}
+pub async fn run_with_exit() -> Result<u8, String> {
     let cli = Cli::parse();
     let root = AppConfig::resolve_root(cli.root.as_deref());
     let config = AppConfig::new(root, cli.port).map_err(|e| e.to_string())?;
 
     match cli.command {
+        Command::Memory {
+            operation,
+            offline,
+            owner_prompts,
+            json,
+        } => return Ok(memory::run(&config, &operation, offline, json, owner_prompts).await),
         Command::Init { owner_name } => cmd_init(&config, &owner_name),
-        Command::Serve => cmd_serve(&config).await,
+        Command::Serve { owner_prompts } => cmd_serve(&config, owner_prompts).await,
         Command::Status => cmd_status(&config),
         Command::Agent { action } => cmd_agent(&config, action),
         Command::Permission { action } => cmd_permission(&config, action),
@@ -202,6 +231,7 @@ pub async fn run_from_env() -> Result<(), String> {
             action: AuditCommand::Verify,
         } => cmd_audit_verify(&config),
     }
+    .map(|_| 0)
 }
 
 fn cmd_init(config: &AppConfig, owner_name: &str) -> Result<(), String> {
@@ -224,7 +254,7 @@ fn cmd_init(config: &AppConfig, owner_name: &str) -> Result<(), String> {
     Ok(())
 }
 
-async fn cmd_serve(config: &AppConfig) -> Result<(), String> {
+async fn cmd_serve(config: &AppConfig, owner_prompts: bool) -> Result<(), String> {
     // 1. Resolve config & runtime dirs (never silently overwrite corrupt DB).
     config
         .ensure_runtime_dirs()
@@ -244,10 +274,11 @@ async fn cmd_serve(config: &AppConfig) -> Result<(), String> {
         .map_err(|e| format!("startup verification failed: {e}"))?;
 
     // 10. Start Single Writer Actor on dedicated OS blocking thread.
-    let (writer, writer_join) =
+    let (mut writer, writer_join) =
         WriterHandle::spawn(writer_conn, db_path.clone(), config.writer_queue_capacity)
             .map_err(|e| e.to_string())?;
 
+    writer.owner_prompts = owner_prompts;
     // 11. Verify reader connection opens cleanly with query_only=ON.
     let _reader_check =
         open_reader_connection(&db_path).map_err(|e| format!("reader init failed: {e}"))?;

@@ -8,6 +8,67 @@ use tokio::sync::oneshot;
 pub struct Envelope {
     pub status: u16,
     pub json: Vec<u8>,
+    ticket: Option<Ticket>,
+    pub(super) fresh_binding: bool,
+}
+
+#[derive(Debug)]
+struct Ticket {
+    generation: u64,
+    clock: std::sync::Weak<InstanceClock>,
+    horizon: crate::memory::service::Horizon,
+}
+impl Envelope {
+    pub(super) fn arm(
+        &mut self,
+        clock: &std::sync::Arc<InstanceClock>,
+        horizon: crate::memory::service::Horizon,
+    ) -> std::result::Result<(), Error> {
+        self.ticket = Some(Ticket {
+            generation: clock.generation()?,
+            clock: std::sync::Arc::downgrade(clock),
+            horizon,
+        });
+        Ok(())
+    }
+    // A response can only reach the transport by consuming the writer's
+    // single-use stamp. Drop the complete response if any later write began.
+    pub(crate) fn deliver<T>(
+        self,
+        writer: &database::WriterHandle,
+        deadline: Instant,
+        prepare: impl FnOnce(u16, Vec<u8>) -> T,
+    ) -> std::result::Result<(u64, T), Error> {
+        let ticket = self.ticket.ok_or(Error::NotReady)?;
+        if !ticket
+            .clock
+            .ptr_eq(&std::sync::Arc::downgrade(&writer.clock))
+        {
+            return Err(Error::NotReady);
+        }
+        let value = prepare(self.status, self.json);
+        writer
+            .clock
+            .accept_output(ticket.generation, ticket.horizon, deadline, value)
+    }
+}
+pub(crate) trait Finalize {
+    fn finish(&mut self, cmd: &Command, end: i64) -> Result<()>;
+}
+impl Finalize for Receipt {
+    fn finish(&mut self, _: &Command, _: i64) -> Result<()> {
+        Ok(())
+    }
+}
+impl Finalize for Envelope {
+    fn finish(&mut self, cmd: &Command, end: i64) -> Result<()> {
+        let limit = end
+            .min(cmd.guard.horizon)
+            .min(cmd.issued.saturating_add(15000));
+        let h = crate::memory::service::Horizon::new(cmd.sample, Some(cmd.issued), Some(limit))
+            .map_err(|_| deny())?;
+        self.arm(&cmd.clock, h).map_err(|_| deny())
+    }
 }
 
 pub struct Pending(pub(crate) oneshot::Receiver<std::result::Result<Envelope, Error>>);
@@ -37,12 +98,29 @@ pub(super) fn success<T: serde::Serialize>(
 ) -> Result<Envelope> {
     let json = serde_json::to_vec(&dto::Success::new(operation_id, data)).map_err(|_| deny())?;
     check(json.len() <= 4 * 1024 * 1024)?;
-    Ok(Envelope { status, json })
+    Ok(Envelope {
+        status,
+        json,
+        ticket: None,
+        fresh_binding: false,
+    })
 }
 
 pub(crate) fn envelope(c: &Command, r: Receipt) -> Result<Envelope> {
     let op = ident(r.operation_id)?;
     let receipt_id = ident(r.receipt_id)?;
+    if c.input.op == "bind" {
+        let mut env = success(
+            op,
+            dto::BindingReceipt {
+                receipt_id,
+                binding_id: ident(r.binding_id.ok_or_else(deny)?)?,
+            },
+            200,
+        )?;
+        env.fresh_binding = r.fresh_binding;
+        return Ok(env);
+    }
     match (c.input.op.as_str(), r.candidate, r.review) {
         ("propose", Some((proposal, revision, entry)), None) => {
             let base_revision_id = c.input.body["base_revision_id"]
@@ -74,6 +152,17 @@ pub(crate) fn envelope(c: &Command, r: Receipt) -> Result<Envelope> {
             },
             200,
         ),
+        ("space", None, None) => success(
+            op,
+            dto::SpaceReceipt {
+                receipt_id,
+                space_id: ident(r.space_id.ok_or_else(deny)?)?,
+            },
+            200,
+        ),
+        ("grant" | "withdraw" | "export-policy", None, None) => {
+            success(op, dto::Receipt { receipt_id }, 200)
+        }
         ("archive" | "revoke" | "retention" | "purge" | "evidence" | "source", None, None) => {
             success(op, dto::Receipt { receipt_id }, 200)
         }
@@ -124,7 +213,7 @@ fn validate_release(
     Ok((now, horizon))
 }
 
-pub(crate) fn dispatch<T, E>(
+pub(crate) fn dispatch<T: Finalize, E>(
     db: &mut Connection,
     c: Command,
     reply: oneshot::Sender<std::result::Result<T, E>>,
@@ -148,11 +237,11 @@ pub(crate) fn dispatch<T, E>(
         Err(e) => {
             let _ = reply.send(Err(map(e)));
         }
-        Ok((value, _lease, checked, horizon)) => {
+        Ok((mut value, _lease, checked, horizon)) => {
             let ok = utc(&c.clock).is_ok_and(|now| {
                 now >= checked && before(&c, now, horizon).is_ok() && live(&c, now).is_ok()
             });
-            if !ok {
+            if !ok || value.finish(&c, horizon).is_err() {
                 let _ = reply.send(Err(map(deny())));
             } else {
                 // No await, IO, callback or second writer turn before send.

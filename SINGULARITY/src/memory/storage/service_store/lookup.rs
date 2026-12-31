@@ -9,6 +9,7 @@ type View<T> = std::result::Result<T, Error>;
 
 #[derive(Clone, Copy)]
 pub enum Lookup {
+    Capabilities,
     Search,
     Inbox,
     Get,
@@ -18,6 +19,7 @@ pub enum Lookup {
 impl Lookup {
     fn name(self) -> &'static str {
         match self {
+            Self::Capabilities => "capabilities",
             Self::Search => "search",
             Self::Inbox => "inbox",
             Self::Get => "get",
@@ -52,6 +54,9 @@ impl Selector {
             cursor: None,
         };
         match op {
+            Lookup::Capabilities => {
+                parse::<dto::Empty>(bytes)?;
+            }
             Lookup::Search => {
                 let body = parse::<dto::Search>(bytes)?;
                 let v = body.fields();
@@ -94,11 +99,16 @@ pub struct QueryCommand {
     proof: Proof,
     selector: Selector,
     start: Sample,
+    interactive: bool,
+    confirmation: Option<(Context, SecretToken, i64)>,
     clock: std::sync::Arc<InstanceClock>,
     _permit: tokio::sync::OwnedSemaphorePermit,
 }
 impl database::WriterHandle {
     pub fn query_memory(&self, proof: Proof, op: Lookup, bytes: &[u8]) -> View<Pending> {
+        self.enqueue_query(self.prepare_query(proof, op, bytes)?)
+    }
+    fn prepare_query(&self, proof: Proof, op: Lookup, bytes: &[u8]) -> View<QueryCommand> {
         let start = self.clock.sample()?;
         let permit = self
             .admission
@@ -108,13 +118,95 @@ impl database::WriterHandle {
         let selector = Selector::parse(op, bytes).inspect_err(|_| {
             self.reject_memory(start.utc_ms);
         })?;
-        self.enqueue_query(QueryCommand {
+        Ok(QueryCommand {
+            confirmation: None,
             proof,
             selector,
             start,
+            interactive: self.owner_prompts && cfg!(windows),
             clock: self.clock.clone(),
             _permit: permit,
         })
+    }
+    pub(crate) fn inspect_read(&self, proof: Proof, op: Lookup, bytes: &[u8]) -> View<InspectRead> {
+        let q = self.prepare_query(proof, op, bytes)?;
+        if !q.interactive || matches!(op, Lookup::Capabilities) {
+            return Ok(InspectRead::Plain(Box::new(q)));
+        }
+        let db = database::open_reader_connection(self.db_path()).map_err(|_| Error::NotReady)?;
+        let tx = db.unchecked_transaction().map_err(|_| Error::NotReady)?;
+        let (b, handle, floor) = checked(&tx, &q)?;
+        let now = sample_for(&q)?.utc_ms;
+        if now < floor {
+            return Err(Error::NotReady);
+        }
+        let selector = &q.selector;
+        let hidden = if selector.cursor.is_some() {
+            Error::InvalidCursor
+        } else {
+            Error::NotFound
+        };
+        let (ctx, scope, end) = snapshot(&tx, b, handle, selector, now).map_err(|_| hidden)?;
+        if scope.class != Classification::Sensitive {
+            return Ok(InspectRead::Plain(Box::new(q)));
+        }
+        // No object selector or metadata from an Agent-private namespace may
+        // reach the Owner dialog. Only a confirmed local recipient can read.
+        if matches!(scope.namespace, Namespace::Agent { .. }) {
+            return Err(hidden);
+        }
+        let p = load(&tx).map_err(|_| Error::NotReady)?;
+        let entry = match op {
+            Lookup::Get | Lookup::History => Some(selector.id.clone()),
+            Lookup::Proposal => Some(
+                tx.query_row(
+                    "SELECT entry FROM memory_proposals WHERE id=?",
+                    [&selector.id],
+                    |r| r.get(0),
+                )
+                .map_err(|_| hidden)?,
+            ),
+            _ => None,
+        };
+        if let Some(e) = entry {
+            let entry = EntryId::parse(&e).map_err(|_| hidden)?;
+            let allows = |permission| {
+                Policy::matches_rules(&p.rules, b, scope, Some(entry), permission, now)
+            };
+            if !allows(Permission::Read)
+                || (matches!(op, Lookup::History) && !allows(Permission::History))
+                || (matches!(op, Lookup::Proposal) && !allows(Permission::Review))
+            {
+                return Err(hidden);
+            }
+        }
+        let digest = hex::encode(Sha256::digest(bytes));
+        let label=format!("Sekali baca sensitif lokal 1.0/{}\nPenerima {}\nBinding {}\nRuang {}\nTarget {} {}\nBatas {}\nEpoch {:?}\nDigest {}",
+            op.name(),serde_json::to_string(&b).map_err(|_|Error::InternalError)?,ctx.handle,ctx.space,selector.id,
+            selector.revision.as_deref().unwrap_or(""),if entry_is_single(op){1}else{selector.limit},ctx.epochs,digest);
+        Ok(InspectRead::Consent(
+            Box::new(ReadChallenge { q, ctx, end }),
+            label,
+        ))
+    }
+}
+fn entry_is_single(op: Lookup) -> bool {
+    matches!(op, Lookup::Get | Lookup::History | Lookup::Proposal)
+}
+pub(crate) enum InspectRead {
+    Plain(Box<QueryCommand>),
+    Consent(Box<ReadChallenge>, String),
+}
+pub(crate) struct ReadChallenge {
+    q: QueryCommand,
+    ctx: Context,
+    end: i64,
+}
+impl ReadChallenge {
+    pub(crate) fn confirm(self, owner: SecretToken) -> QueryCommand {
+        let mut q = self.q;
+        q.confirmation = Some((self.ctx, owner, self.end));
+        q
     }
 }
 
@@ -143,9 +235,9 @@ fn snapshot(
         [&space],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
     let scope: Scope = decode(scope)?;
     let p = load(db)?;
-    // No implicit Owner disclosure. Sensitive reads stay closed until an
-    // independently confirmed read channel exists.
-    check(p.in_scope(b, scope) && scope.class != Classification::Sensitive)?;
+    // Scope first. The writer additionally checks exact, one-use consent
+    // before reading any sensitive payload, including paginated reads.
+    check(p.in_scope(b, scope))?;
     let perm = match s.op {
         Lookup::Search => Permission::Search,
         Lookup::Inbox | Lookup::Proposal => Permission::Review,
@@ -157,6 +249,7 @@ fn snapshot(
             && r.permission == perm
             && r.effect == Effect::Allow
             && r.expires_ms > now
+            && Policy::matches_rules(&p.rules, b, scope, r.entry, perm, now)
     }))?;
     // Uniform ACL boundary per binding and space, independent of whether
     // a grant (including object DENY) currently matches any stored object.
@@ -552,7 +645,29 @@ fn build(
     }
     let (ctx, scope, horizon) =
         snapshot(&tx, b, handle.clone(), s, start.utc_ms).map_err(|_| hidden)?;
+    let horizon = match (&q.confirmation, scope.class) {
+        (Some((issued, owner, end)), Classification::Sensitive)
+            if issued == &ctx && !matches!(scope.namespace, Namespace::Agent { .. }) =>
+        {
+            load(&tx)
+                .map_err(|_| hidden)?
+                .require_owner(owner)
+                .map_err(|_| hidden)?;
+            let until = horizon.min(*end).min(q.start.utc_ms.saturating_add(15000));
+            if start.utc_ms >= until {
+                return Err(hidden);
+            }
+            until
+        }
+        (None, Classification::Sensitive) | (Some(_), _) => return Err(hidden),
+        (None, _) => horizon,
+    };
     let mut page = pages.begin(ctx, s.cursor.as_deref(), start, floor, horizon)?;
+    if scope.class == Classification::Sensitive {
+        page.horizon.restrict(horizon)?;
+    }
+    #[cfg(test)]
+    q.clock.point('A');
     let mut items = {
         let reader = Reader {
             db: &tx,
@@ -604,6 +719,116 @@ fn build(
     Ok((env, page, token))
 }
 
+fn operations(
+    db: &Connection,
+    b: Binding,
+    now: i64,
+    interactive: bool,
+) -> View<(std::collections::BTreeSet<dto::Operation>, i64)> {
+    use dto::Operation as O;
+    let policy = load(db).map_err(|_| Error::NotReady)?;
+    let mut ops = std::collections::BTreeSet::from([O::Capabilities]);
+    let admin = interactive
+        && b.actor == policy.owner
+        && policy
+            .clients
+            .get(&b)
+            .is_some_and(|c| c.delivery == Delivery::Local);
+    if admin {
+        ops.extend([
+            O::Bind,
+            O::Grant,
+            O::Withdraw,
+            O::Revoke,
+            O::Space,
+            O::ExportPolicy,
+        ]);
+    }
+    let mut until = i64::MAX;
+    for r in policy.rules.iter().filter(|r| {
+        r.binding == b
+            && r.expires_ms > now
+            && (r.scope.class != Classification::Sensitive
+                || (interactive && !matches!(r.scope.namespace, Namespace::Agent { .. })))
+    }) {
+        until = until.min(r.expires_ms);
+        if r.effect != Effect::Allow {
+            continue;
+        }
+        let permits = |p| Policy::matches_rules(&policy.rules, b, r.scope, r.entry, p, now);
+        if admin && permits(Permission::Delete) {
+            ops.extend([O::Purge, O::Retention]);
+        }
+        if admin && permits(Permission::Admin) {
+            ops.extend([O::Archive, O::Retention, O::Evidence]);
+            if r.scope.namespace == Namespace::Project(b.project)
+                && r.entry.is_none()
+                && !policy.rules.iter().any(|x| {
+                    x.binding == b
+                        && x.permission == Permission::Admin
+                        && x.effect == Effect::Deny
+                        && x.expires_ms > now
+                })
+            {
+                ops.insert(O::Source);
+            }
+        }
+        if permits(Permission::Search) {
+            ops.insert(O::Search);
+        }
+        if permits(Permission::Write) {
+            ops.insert(O::Propose);
+        }
+        if permits(Permission::Read) {
+            ops.insert(O::Get);
+            if permits(Permission::History) {
+                ops.insert(O::History);
+            }
+            if permits(Permission::Review) {
+                ops.extend([O::Review, O::Inbox, O::Proposal]);
+            }
+        }
+    }
+    Ok((ops, until))
+}
+fn discover(db: &mut Connection, q: &QueryCommand) -> View<Envelope> {
+    use crate::memory::service::Horizon;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| Error::WriterBusy)?;
+    let (b, handle, floor) = checked(&tx, q)?;
+    let first = sample_for(q)?;
+    let (ops, until) = operations(&tx, b, first.utc_ms, q.interactive)?;
+    let mut h = Horizon::new(first, Some(floor), Some(until)).map_err(|_| Error::NotReady)?;
+    let operation = crate::config::new_uuid_v4();
+    let mut env = delivery::success(
+        dto::Id::try_from(operation.clone())?,
+        dto::Capabilities::new(ops),
+        200,
+    )
+    .map_err(|_| Error::InternalError)?;
+    crate::audit::append_audit_in_tx(
+        &tx,
+        Some(&id(b.actor).map_err(|_| Error::InvalidCredentials)?),
+        "MEMORY_READ",
+        &json!({"operation_id":operation,"binding_id":handle,"operation":"capabilities"}),
+        first.utc_ms,
+    )
+    .map_err(|_| Error::AuditUnavailable)?;
+    verify(&tx).map_err(|_| Error::AuditUnavailable)?;
+    tx.commit().map_err(|_| Error::AuditUnavailable)?;
+    let lease = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| Error::WriterBusy)?;
+    let (last, final_handle, _) = checked(&lease, q)?;
+    if (b, handle) != (last, final_handle) {
+        return Err(Error::InvalidCredentials);
+    }
+    h.check(sample_for(q)?).map_err(|_| Error::Forbidden)?;
+    env.arm(&q.clock, h)?;
+    Ok(env)
+}
+
 pub(crate) fn dispatch_query(
     db: &mut Connection,
     pages: &mut Pages,
@@ -615,7 +840,12 @@ pub(crate) fn dispatch_query(
     }
     let mut reply = Some(reply);
     let attempt = (|| {
-        let (env, mut page, token) = build(db, pages, &q)?;
+        if matches!(q.selector.op, Lookup::Capabilities) {
+            let env = discover(db, &q)?;
+            let _ = reply.take().ok_or(Error::InternalError)?.send(Ok(env));
+            return Ok(());
+        }
+        let (mut env, mut page, token) = build(db, pages, &q)?;
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| Error::WriterBusy)?;
@@ -632,6 +862,7 @@ pub(crate) fn dispatch_query(
             return Err(invalid);
         }
         page.horizon.check(sample_for(&q)?)?;
+        env.arm(&q.clock, page.horizon.clone())?;
         if reply
             .take()
             .ok_or(Error::InternalError)?

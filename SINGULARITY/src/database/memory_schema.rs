@@ -14,14 +14,26 @@ pub(super) fn check_manifest(db: &Connection) -> Result<()> {
         |r| r.get(0),
     )?)
 }
-/// Explicit offline upgrade of a verified, enrolled v2 database. No transport hook.
+#[path = "maintenance.rs"]
+pub(crate) mod maintenance;
+/// Explicit offline upgrade of a verified v2 database.
 pub fn upgrade_service(config: &AppConfig, owner: &SecretToken) -> Result<PathBuf> {
+    upgrade(config, owner, false)
+}
+fn upgrade(config: &AppConfig, owner: &SecretToken, require_binding: bool) -> Result<PathBuf> {
     let (_lock, mut db) = offline(config)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     require(version(&tx)? == 2)?;
     inspect(&tx)?;
     verify_state(&tx)?;
     let account = authenticate_owner(&tx, owner).map_err(|_| denied())?;
+    if require_binding {
+        require(tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_bindings WHERE actor=? AND actor_hash=?)",
+            params![account.id, owner.sha256()],
+            |r| r.get(0),
+        )?)?;
+    }
     let bytes: u64 = tx.query_row(
         "SELECT page_count * page_size FROM pragma_page_count,pragma_page_size",
         [],
@@ -481,6 +493,22 @@ pub fn restore_quarantined(backup: &Path, dest: &Path) -> Result<()> {
     require(matches!(version(&src)?, 2 | 3))?;
     copy_verified(&src, dest)
 }
+fn verify_ancestor(tx: &Transaction<'_>, quarantine: &Path) -> Result<Connection> {
+    let old = open_reader_connection(quarantine)?;
+    old.execute_batch("BEGIN DEFERRED")?;
+    let prefix = inspect(&old)?;
+    require(
+        matches!((version(&old)?, version(tx)?), (2, 2 | 3) | (3, 3))
+            && !anchor(quarantine).try_exists().map_err(|_| denied())?,
+    )?;
+    let hash: Vec<u8> = tx.query_row(
+        "SELECT hash FROM audit_log WHERE sequence=?1",
+        [prefix.entries_checked],
+        |r| r.get(0),
+    )?;
+    require(hex::encode(hash) == prefix.head_hash)?;
+    Ok(old)
+}
 /// Require a trusted current source and an ancestor on its audit chain.
 /// Materialize the current snapshot at a *new* location. Never undo a purge,
 /// credential rotation or revocation by overlaying old rows on the live DB.
@@ -495,18 +523,7 @@ pub fn reconcile_memory(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     authenticate_owner(&tx, owner).map_err(|_| denied())?;
     verify_state(&tx)?;
-    let old = open_reader_connection(quarantine)?;
-    let prefix = inspect(&old)?;
-    require(
-        matches!((version(&old)?, version(&tx)?), (2, 2 | 3) | (3, 3))
-            && !anchor(quarantine).try_exists().map_err(|_| denied())?,
-    )?;
-    let hash: Vec<u8> = tx.query_row(
-        "SELECT hash FROM audit_log WHERE sequence=?1",
-        [prefix.entries_checked],
-        |r| r.get(0),
-    )?;
-    require(hex::encode(hash) == prefix.head_hash)?;
+    verify_ancestor(&tx, quarantine)?;
     let target = dest.database_path();
     copy_verified(&open_reader_connection(&config.database_path())?, &target)?;
     let p = fs::canonicalize(&target).map_err(|_| denied())?;

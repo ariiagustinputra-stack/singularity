@@ -585,6 +585,7 @@ mod c01 {
     }
 }
 
+mod memory_http;
 mod c07 {
     #[tokio::test]
     async fn queue_timeout() {
@@ -630,6 +631,7 @@ mod c07 {
     }
     #[tokio::test]
     async fn strict_input() {
+        super::memory_http::run().await;
         let s = Service::new();
         let mut v = s.input();
         v["owner"] = json!(true);

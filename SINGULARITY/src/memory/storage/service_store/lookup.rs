@@ -158,15 +158,15 @@ fn snapshot(
             && r.effect == Effect::Allow
             && r.expires_ms > now
     }))?;
-    let deadline:Option<i64>=db.query_row(
-        "SELECT min(t) FROM (
-            SELECT expires t FROM memory_grants WHERE space=?1 AND actor=?2 AND client=?3 AND project=?4
-            UNION ALL SELECT expires FROM memory_entries WHERE space=?1
-            UNION ALL SELECT x.deadline FROM memory_revision_effects x JOIN memory_revisions r ON r.id=x.revision
-                JOIN memory_entries e ON e.id=r.entry WHERE e.space=?1
-            UNION ALL SELECT min(p.recorded+2592000000,coalesce(c.expires,9223372036854775807))
-                FROM memory_proposals p JOIN memory_candidates c ON p.id=c.proposal WHERE p.space=?1
-        ) WHERE t>?5",params![space,id(b.actor)?,id(b.client)?,id(b.project)?,now],|r|r.get(0))?;
+    // Uniform ACL boundary per binding and space, independent of whether
+    // a grant (including object DENY) currently matches any stored object.
+    // Only eligible results contribute content deadlines below.
+    let deadline = p
+        .rules
+        .iter()
+        .filter(|r| r.binding == b && r.scope == scope && r.expires_ms > now)
+        .map(|r| r.expires_ms)
+        .min();
     Ok((
         Context {
             handle,
@@ -271,7 +271,7 @@ impl Reader<'_> {
         let Source::ProjectReference(project, source) = rev.origin.source else {
             return Ok(true);
         };
-        if !self.policy.sources.contains(&(project, source)) {
+        if !project_matches(self.b, rev) || !self.policy.sources.contains(&(project, source)) {
             return Ok(false);
         }
         let current = source_version(self.db, project, source)?;
@@ -286,11 +286,11 @@ impl Reader<'_> {
         Ok(current < appended)
     }
 
-    fn entries(&self, s: &Selector, page: &PageState) -> Result<Vec<(Rank, J)>> {
+    fn entries(&self, s: &Selector, page: &mut PageState) -> Result<Vec<(Rank, J)>> {
         let search = matches!(s.op, Lookup::Search);
         let history = matches!(s.op, Lookup::History);
         let mut stmt=self.db.prepare(
-            "SELECT e.id,r.id,r.metadata,x.state,x.evidence,p.candidate,w.recorded,c.source_seq
+            "SELECT e.id,r.id,r.metadata,x.state,x.evidence,p.candidate,w.recorded,c.source_seq,min(e.expires,x.deadline)
              FROM memory_entries e JOIN memory_revisions r ON r.entry=e.id AND r.id=coalesce(?1,e.current_id)
              JOIN memory_revision_effects x ON x.revision=r.id
              LEFT JOIN memory_reviews w ON w.result=r.id AND w.action='Approve'
@@ -350,6 +350,9 @@ impl Reader<'_> {
             } else {
                 (String::new(), None)
             };
+            if !search {
+                page.horizon.restrict(row.get(8)?).map_err(|_| deny())?;
+            }
             let evidence = evidence_view(&row.get::<_, String>(4)?)?;
             let kind = view_kind(rev.kind);
             let uuid = rev.entry.uuid();
@@ -365,6 +368,9 @@ impl Reader<'_> {
                 if hits == 0 {
                     continue;
                 }
+                // Include all authorized matches, even before the keyset
+                // and beyond the page. A hidden expiry must not cancel it.
+                page.horizon.restrict(row.get(8)?).map_err(|_| deny())?;
                 let rank = (
                     Reverse(t == s.query),
                     Reverse(hits),
@@ -419,7 +425,7 @@ impl Reader<'_> {
         Ok(ordered.into_iter().collect())
     }
 
-    fn proposals(&self, s: &Selector, page: &PageState) -> Result<Vec<(Rank, J)>> {
+    fn proposals(&self, s: &Selector, page: &mut PageState) -> Result<Vec<(Rank, J)>> {
         let inbox = matches!(s.op, Lookup::Inbox);
         let mut stmt=self.db.prepare("SELECT p.id,p.entry,c.source_seq FROM memory_proposals p
              JOIN memory_candidates c ON c.id=p.candidate WHERE p.space=? AND (? IS NULL OR p.id=?)
@@ -440,13 +446,18 @@ impl Reader<'_> {
                 continue;
             }
             if let Some(parent) = r.parent {
-                let live:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM memory_entries e JOIN memory_revision_effects x ON x.revision=e.current_id
-                    WHERE e.id=? AND e.current_id=? AND e.status='Active' AND e.expires>? AND x.evidence IN ('Verified','Unverified'))",
-                    params![entry,id(parent)?,self.now],|r|r.get(0))?;
-                if !live {
+                let end:Option<i64>=self.db.query_row("SELECT min(e.expires,x.deadline) FROM memory_entries e JOIN memory_revision_effects x ON x.revision=e.current_id
+                    WHERE e.id=? AND e.current_id=? AND e.status='Active' AND e.expires>? AND x.deadline>? AND x.evidence IN ('Verified','Unverified')",
+                    params![entry,id(parent)?,self.now,self.now],|r|r.get(0)).optional()?;
+                let Some(end) = end else { continue };
+                if !project_matches(self.b, revision(self.db, r.entry, Some(parent))?) {
                     continue;
                 }
+                page.horizon.restrict(end).map_err(|_| deny())?;
             }
+            page.horizon
+                .restrict(r.deadline().ok_or_else(deny)?)
+                .map_err(|_| deny())?;
             let rank = (
                 Reverse(false),
                 Reverse(0),
@@ -551,8 +562,8 @@ fn build(
             now: start.utc_ms,
         };
         match s.op {
-            Lookup::Inbox | Lookup::Proposal => reader.proposals(s, &page),
-            _ => reader.entries(s, &page),
+            Lookup::Inbox | Lookup::Proposal => reader.proposals(s, &mut page),
+            _ => reader.entries(s, &mut page),
         }
         .map_err(|_| hidden)?
     };

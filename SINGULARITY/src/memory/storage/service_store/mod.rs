@@ -210,6 +210,11 @@ struct Access {
     digest: String,
     epoch: Uuid,
 }
+// Shared is a recipient scope. It cannot transfer a project's source
+// authorization, including through the base selector of a correction.
+fn project_matches(b: Binding, r: Revision) -> bool {
+    !matches!(r.origin.source, Source::ProjectReference(project, _) if project != b.project)
+}
 fn access(db: &Connection, b: Binding, input: &Input, now: i64) -> Result<Access> {
     let p = load(db)?;
     let v = &input.body;
@@ -329,6 +334,35 @@ fn access(db: &Connection, b: Binding, input: &Input, now: i64) -> Result<Access
             params![e, s],
             |r| r.get(0),
         )?)?;
+    }
+    if matches!(scope.namespace, Namespace::Shared(_)) {
+        if input.op == "review" {
+            let (candidate, _, _) = proposal(db, target.as_deref().ok_or_else(deny)?)?;
+            check(project_matches(b, candidate))?;
+            if let Some(parent) = candidate.parent {
+                check(project_matches(
+                    b,
+                    revision(db, candidate.entry, Some(parent))?,
+                ))?;
+            }
+        } else if intent == Intent::Correct {
+            let entry = entry.ok_or_else(deny)?;
+            check(project_matches(b, revision(db, entry, None)?))?;
+            // An otherwise stale selector cannot be used to probe a hidden
+            // predecessor. Preserve normal CAS on a visible stale basis.
+            if let Some(base) = v["base_revision_id"].as_str() {
+                let meta: Option<String> = db
+                    .query_row(
+                        "SELECT metadata FROM memory_revisions WHERE entry=? AND id=?",
+                        params![id(entry)?, base],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(meta) = meta {
+                    check(project_matches(b, decode(meta)?))?;
+                }
+            }
+        }
     }
     let digest = input.digest(b, &s)?;
     let mut horizon = p
